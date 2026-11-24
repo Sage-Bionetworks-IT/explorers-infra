@@ -7,6 +7,7 @@ import yaml
 from src.config_loader import ConfigError
 from tests.unit.example_config import VALID_CONFIG
 from tools.deploy_plan import (
+    DATA_IMPORT_REASON,
     DEPLOYABLE_TARGETS,
     MANUAL_RUN_REASON,
     NO_BASE_REASON,
@@ -14,6 +15,7 @@ from tools.deploy_plan import (
     GitError,
     changed_files_between,
     plan_deploys,
+    plan_data_import,
     plan_from_git,
     summary_lines,
     target_base_config_path,
@@ -204,3 +206,18 @@ def test_malformed_yaml_at_a_commit_names_the_file(repo):
         ConfigError, match=f"{target_config_path(TARGET)} at .* is not valid YAML"
     ):
         plan_from_git(head, git(repo, "rev-parse", "HEAD"), repo)
+
+
+def test_data_import_plans_only_the_chosen_target_without_an_app_deploy(repo):
+    head = commit_config(repo, VALID_CONFIG, "config")
+    plans = plan_data_import(TARGET, head, repo)
+    assert [plan.target for plan in plans] == [TARGET]
+    assert plans[0].app is False
+    assert plans[0].aws_role_arn == VALID_CONFIG["AWS_ROLE_ARN"]
+    assert summary_lines(plans) == [f"- **{TARGET}**: {DATA_IMPORT_REASON}"]
+
+
+def test_data_import_refuses_a_target_that_isnt_deployable(repo):
+    head = commit_config(repo, VALID_CONFIG, "config")
+    with pytest.raises(SystemExit, match="qtl/prod isn't deployable"):
+        plan_data_import("qtl/prod", head, repo)
