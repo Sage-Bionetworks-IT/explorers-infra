@@ -35,6 +35,11 @@ Today the only container secret is the DocumentDB master password, which CDK cre
 > [!NOTE]
 > Retrieving secrets requires access to the AWS Secrets Manager
 
+Before the first data import into an environment, create a secret named
+`<explorer>-<env>-synapse-auth-token` (e.g. `qtl-dev-synapse-auth-token`) holding the Synapse
+personal access token the import downloads with, as plain text. The import task reads it by
+that name; without it, the task fails to start.
+
 ## DNS
 
 A DNS CNAME must be created in org-formation after the initial
