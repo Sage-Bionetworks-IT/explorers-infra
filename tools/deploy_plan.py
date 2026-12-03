@@ -20,10 +20,12 @@ from pathlib import Path
 import yaml
 
 from src.config_loader import (
-    AWS_ROLE_ARN_PATTERN,
-    BASE_CONFIG_NAME,
+    CONFIG_DIR_NAME,
     ConfigError,
+    base_config_path,
+    config_path,
     merge_config,
+    parse_config,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s - %(message)s")
@@ -35,6 +37,12 @@ CDK_CODE_DIRS: tuple[str, ...] = ("src/",)
 NULL_SHA = "0" * 40
 NO_BASE_REASON = "no earlier commit to compare against"
 MANUAL_RUN_REASON = "the workflow was run manually"
+# Config paths as git sees them, relative to the repo root.
+REPO_CONFIG_DIR = Path(CONFIG_DIR_NAME)
+
+
+class GitError(RuntimeError):
+    """Raised when a git command the plan needs fails."""
 
 
 @dataclass(frozen=True)
@@ -47,23 +55,14 @@ class TargetPlan:
     reason: str
 
 
-def config_path(target: str) -> str:
+def target_config_path(target: str) -> str:
     explorer, environment = target.split("/")
-    return f"config/{explorer}/{environment}.yaml"
+    return config_path(explorer, environment, REPO_CONFIG_DIR).as_posix()
 
 
-def base_config_path(target: str) -> str:
+def target_base_config_path(target: str) -> str:
     explorer, _ = target.split("/")
-    return f"config/{explorer}/{BASE_CONFIG_NAME}.yaml"
-
-
-def aws_role_arn(target: str, config: dict) -> str:
-    role_arn = config.get("AWS_ROLE_ARN")
-    if not isinstance(role_arn, str) or not AWS_ROLE_ARN_PATTERN.fullmatch(role_arn):
-        raise SystemExit(
-            f"{config_path(target)} needs an IAM role ARN in AWS_ROLE_ARN."
-        )
-    return role_arn
+    return base_config_path(explorer, REPO_CONFIG_DIR).as_posix()
 
 
 def is_cdk_code(path: str) -> bool:
@@ -89,7 +88,7 @@ def plan_deploys(
             logger.warning(
                 "%s is deployable but %s is missing; skipping it.",
                 target,
-                config_path(target),
+                target_config_path(target),
             )
             continue
         if deploy_all_reason:
@@ -97,17 +96,21 @@ def plan_deploys(
         elif cdk_changes:
             reason = f"CDK code changed ({', '.join(cdk_changes)})"
         elif old_configs.get(target) != new_configs[target]:
-            config_files = [base_config_path(target), config_path(target)]
+            config_files = [target_base_config_path(target), target_config_path(target)]
             changed = [path for path in config_files if path in changed_files]
             reason = f"{', '.join(changed) or 'its config'} changed"
         else:
             continue
+        # Only the head config is checked: the base one may predate a key rename.
+        config = parse_config(
+            new_configs[target], explorer, environment, target_config_path(target)
+        )
         plans.append(
             TargetPlan(
                 target=target,
                 explorer=explorer,
                 environment=environment,
-                aws_role_arn=aws_role_arn(target, new_configs[target]),
+                aws_role_arn=config.aws_role_arn,
                 app=True,
                 reason=reason,
             )
@@ -130,7 +133,7 @@ def commit_exists(sha: str | None, cwd: Path) -> bool:
 def changed_files_between(base: str, head: str, cwd: Path) -> list[str]:
     result = _git(["diff", "--name-only", base, head], cwd)
     if result.returncode != 0:
-        raise SystemExit(f"git diff {base} {head} failed: {result.stderr.strip()}")
+        raise GitError(f"git diff {base} {head} failed: {result.stderr.strip()}")
     return [line for line in result.stdout.splitlines() if line]
 
 
@@ -143,14 +146,11 @@ def read_yaml_at(commit: str, path: str, cwd: Path) -> object | None:
 
 def read_config_at(commit: str, target: str, cwd: Path) -> dict | None:
     """Return the target's base.yaml merged with its <env>.yaml, as of `commit`."""
-    config = read_yaml_at(commit, config_path(target), cwd)
+    config = read_yaml_at(commit, target_config_path(target), cwd)
     if config is None:
         return None
-    base = read_yaml_at(commit, base_config_path(target), cwd) or {}
-    try:
-        return merge_config(base, config, f"{config_path(target)} at {commit}")
-    except ConfigError as error:
-        raise SystemExit(str(error))
+    base = read_yaml_at(commit, target_base_config_path(target), cwd) or {}
+    return merge_config(base, config, f"{target_config_path(target)} at {commit}")
 
 
 def plan_from_git(
@@ -192,7 +192,10 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    plans = plan_from_git(args.base, args.head, Path.cwd(), deploy_all=args.all)
+    try:
+        plans = plan_from_git(args.base, args.head, Path.cwd(), deploy_all=args.all)
+    except (ConfigError, GitError) as error:
+        raise SystemExit(str(error))
     matrix = json.dumps([asdict(plan) for plan in plans])
     for line in summary_lines(plans):
         logger.info(line)

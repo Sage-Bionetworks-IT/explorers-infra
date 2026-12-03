@@ -11,7 +11,8 @@ from typing import TypeVar
 
 import yaml
 
-CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+CONFIG_DIR_NAME = "config"
+CONFIG_DIR = Path(__file__).resolve().parent.parent / CONFIG_DIR_NAME
 VALID_ENVIRONMENTS = ("dev", "stage", "prod")
 BASE_CONFIG_NAME = "base"
 AWS_ROLE_ARN_PATTERN = re.compile(r"arn:aws:iam::\d{12}:role/[\w+=,.@/-]+")
@@ -61,6 +62,10 @@ def available_targets(config_dir: Path = CONFIG_DIR) -> list[str]:
     )
 
 
+def config_path(explorer: str, environment: str, config_dir: Path = CONFIG_DIR) -> Path:
+    return config_dir / explorer / f"{environment}.yaml"
+
+
 def base_config_path(explorer: str, config_dir: Path = CONFIG_DIR) -> Path:
     return config_dir / explorer / f"{BASE_CONFIG_NAME}.yaml"
 
@@ -82,6 +87,17 @@ def load_config(
     config_dir: Path = CONFIG_DIR,
 ) -> ExplorerConfig:
     """Read `config/<explorer>/base.yaml` and `<environment>.yaml`, then validate."""
+    root = read_config_files(explorer, environment, config_dir)
+    where = str(config_path(explorer, environment, config_dir))
+    return parse_config(root, explorer, environment, where)
+
+
+def read_config_files(
+    explorer: str | None,
+    environment: str | None,
+    config_dir: Path = CONFIG_DIR,
+) -> dict:
+    """Read an environment's config file and merge it over the explorer's `base.yaml`."""
     if not explorer or not environment:
         raise ConfigError(
             "Must set environment variables `EXPLORER` and `ENV`. "
@@ -92,7 +108,7 @@ def load_config(
             f"ENV must be one of {', '.join(VALID_ENVIRONMENTS)}. "
             f"Currently set to {environment!r}."
         )
-    path = config_dir / explorer / f"{environment}.yaml"
+    path = config_path(explorer, environment, config_dir)
     if not path.is_file():
         targets = ", ".join(available_targets(config_dir)) or "none"
         raise ConfigError(
@@ -101,9 +117,13 @@ def load_config(
         )
     base_path = base_config_path(explorer, config_dir)
     base = yaml.safe_load(base_path.read_text()) if base_path.is_file() else {}
+    return merge_config(base, yaml.safe_load(path.read_text()), str(path))
 
-    where = str(path)
-    root = merge_config(base, yaml.safe_load(path.read_text()), where)
+
+def parse_config(
+    root: dict, explorer: str, environment: str, where: str
+) -> ExplorerConfig:
+    """Check a merged config's keys, types and values; `where` names it in errors."""
     _check_keys(
         root,
         {
