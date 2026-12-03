@@ -3,6 +3,7 @@
 `base.yaml` holds what every environment shares; `<env>.yaml` is deep-merged over it.
 """
 
+import ipaddress
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +15,11 @@ CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 VALID_ENVIRONMENTS = ("dev", "stage", "prod")
 BASE_CONFIG_NAME = "base"
 AWS_ROLE_ARN_PATTERN = re.compile(r"arn:aws:iam::\d{12}:role/[\w+=,.@/-]+")
+# The prefix lengths AWS allows for a VPC's IPv4 block.
+VPC_PREFIX_LENGTHS = range(16, 29)
+CERTIFICATE_ID_PATTERN = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+)
 
 T = TypeVar("T")
 
@@ -121,9 +127,11 @@ def load_config(
         explorer=explorer,
         environment=environment,
         aws_role_arn=_aws_role_arn(root["AWS_ROLE_ARN"], f"{where}: AWS_ROLE_ARN"),
-        vpc_cidr=_typed(root["VPC_CIDR"], str, f"{where}: VPC_CIDR"),
+        vpc_cidr=_vpc_cidr(root["VPC_CIDR"], f"{where}: VPC_CIDR"),
         fqdn=_typed(root["FQDN"], str, f"{where}: FQDN"),
-        certificate_id=_typed(root["CERTIFICATE_ID"], str, f"{where}: CERTIFICATE_ID"),
+        certificate_id=_certificate_id(
+            root["CERTIFICATE_ID"], f"{where}: CERTIFICATE_ID"
+        ),
         tags={
             _typed(key, str, f"{where}: TAGS key"): _typed(
                 value, str, f"{where}: TAGS.{key}"
@@ -148,6 +156,33 @@ def _aws_role_arn(value: object, where: str) -> str:
             f"{where} must be an IAM role ARN like arn:aws:iam::<12 digits>:role/<name>."
         )
     return role_arn
+
+
+def _vpc_cidr(value: object, where: str) -> str:
+    cidr = _typed(value, str, where)
+    try:
+        # strict: CDK silently rounds a block with host bits set, e.g. 10.0.1.5/24, to another one.
+        network = ipaddress.ip_network(cidr, strict=True)
+    except ValueError as error:
+        raise ConfigError(
+            f"{where} must be a network address like 10.0.0.0/24: {error}."
+        )
+    if (
+        network.version != 4
+        or not network.is_private
+        or network.prefixlen not in VPC_PREFIX_LENGTHS
+    ):
+        raise ConfigError(f"{where} must be a private IPv4 block from /16 to /28.")
+    return cidr
+
+
+def _certificate_id(value: object, where: str) -> str:
+    certificate_id = _typed(value, str, where)
+    if not CERTIFICATE_ID_PATTERN.fullmatch(certificate_id):
+        raise ConfigError(
+            f"{where} must be the ACM certificate ID, the UUID after certificate/ in its ARN."
+        )
+    return certificate_id
 
 
 def _mapping(value: object, where: str) -> dict:

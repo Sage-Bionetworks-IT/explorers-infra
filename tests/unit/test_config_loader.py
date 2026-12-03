@@ -16,7 +16,7 @@ VALID_CONFIG = {
     "AWS_ROLE_ARN": "arn:aws:iam::123456789012:role/example",
     "VPC_CIDR": "10.0.0.0/24",
     "FQDN": "dev.example.org",
-    "CERTIFICATE_ID": "certificate-id",
+    "CERTIFICATE_ID": "01234567-89ab-cdef-0123-456789abcdef",
     "TAGS": {"CostCenter": "Example / 000000", "Environment": "dev"},
     "AUTO_SCALE_CAPACITY": {"MIN": 1, "MAX": 2},
     "GTM_CONTAINER_ID": "",
@@ -139,4 +139,36 @@ def test_wrong_type_is_rejected(tmp_path):
 def test_malformed_aws_role_arn_is_rejected(tmp_path, role_arn, message):
     write_config(tmp_path, "example", "dev", {**VALID_CONFIG, "AWS_ROLE_ARN": role_arn})
     with pytest.raises(ConfigError, match=message):
+        load_config("example", "dev", config_dir=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("vpc_cidr", "message"),
+    [
+        ("10.252.173.5/24", "network address"),
+        ("not-a-cidr", "network address"),
+        ("8.8.8.0/24", "private IPv4 block"),
+        ("10.0.0.0/8", "private IPv4 block"),
+        ("10.0.0.0/29", "private IPv4 block"),
+        ("fd00::/64", "private IPv4 block"),
+    ],
+)
+def test_malformed_vpc_cidr_is_rejected(tmp_path, vpc_cidr, message):
+    write_config(tmp_path, "example", "dev", {**VALID_CONFIG, "VPC_CIDR": vpc_cidr})
+    with pytest.raises(ConfigError, match=message):
+        load_config("example", "dev", config_dir=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "certificate_id",
+    [
+        "arn:aws:acm:us-east-1:123456789012:certificate/01234567-89ab-cdef-0123-456789abcdef",
+        "01234567-89AB-CDEF-0123-456789ABCDEF",
+        "certificate-id",
+    ],
+)
+def test_malformed_certificate_id_is_rejected(tmp_path, certificate_id):
+    data = {**VALID_CONFIG, "CERTIFICATE_ID": certificate_id}
+    write_config(tmp_path, "example", "dev", data)
+    with pytest.raises(ConfigError, match="ACM certificate ID"):
         load_config("example", "dev", config_dir=tmp_path)
