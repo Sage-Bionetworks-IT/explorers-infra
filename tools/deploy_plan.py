@@ -141,7 +141,10 @@ def read_yaml_at(commit: str, path: str, cwd: Path) -> object | None:
     result = _git(["show", f"{commit}:{path}"], cwd)
     if result.returncode != 0:
         return None
-    return yaml.safe_load(result.stdout)
+    try:
+        return yaml.safe_load(result.stdout)
+    except yaml.YAMLError as error:
+        raise ConfigError(f"{path} at {commit} is not valid YAML: {error}") from error
 
 
 def read_config_at(commit: str, target: str, cwd: Path) -> dict | None:

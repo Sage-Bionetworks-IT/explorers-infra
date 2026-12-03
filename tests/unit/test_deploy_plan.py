@@ -194,3 +194,13 @@ def test_a_failed_diff_raises_a_git_error(repo):
     head = commit_config(repo, VALID_CONFIG, "first")
     with pytest.raises(GitError, match="git diff"):
         changed_files_between("not-a-commit", head, repo)
+
+
+def test_malformed_yaml_at_a_commit_names_the_file(repo):
+    head = commit_config(repo, VALID_CONFIG, "first")
+    (repo / target_config_path(TARGET)).write_text("bad: [\n")
+    git(repo, "commit", "-q", "-am", "break")
+    with pytest.raises(
+        ConfigError, match=f"{target_config_path(TARGET)} at .* is not valid YAML"
+    ):
+        plan_from_git(head, git(repo, "rev-parse", "HEAD"), repo)

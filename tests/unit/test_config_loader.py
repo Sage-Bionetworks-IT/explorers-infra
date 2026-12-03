@@ -162,3 +162,11 @@ def test_malformed_certificate_id_is_rejected(tmp_path, certificate_id):
     write_config(tmp_path, "example", "dev", data)
     with pytest.raises(ConfigError, match="ACM certificate ID"):
         load_config("example", "dev", config_dir=tmp_path)
+
+
+def test_malformed_yaml_names_the_file(tmp_path):
+    path = tmp_path / "example" / "dev.yaml"
+    path.parent.mkdir()
+    path.write_text("TAGS:\n  Environment: dev\n bad: [\n")
+    with pytest.raises(ConfigError, match=f"{path} is not valid YAML"):
+        load_config("example", "dev", config_dir=tmp_path)

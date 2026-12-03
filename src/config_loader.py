@@ -116,8 +116,15 @@ def read_config_files(
             f"Available targets: {targets}."
         )
     base_path = base_config_path(explorer, config_dir)
-    base = yaml.safe_load(base_path.read_text()) if base_path.is_file() else {}
-    return merge_config(base, yaml.safe_load(path.read_text()), str(path))
+    base = _read_yaml(base_path) if base_path.is_file() else {}
+    return merge_config(base, _read_yaml(path), str(path))
+
+
+def _read_yaml(path: Path) -> object:
+    try:
+        return yaml.safe_load(path.read_text())
+    except yaml.YAMLError as error:
+        raise ConfigError(f"{path} is not valid YAML: {error}") from error
 
 
 def parse_config(
@@ -186,7 +193,7 @@ def _vpc_cidr(value: object, where: str) -> str:
     except ValueError as error:
         raise ConfigError(
             f"{where} must be a network address like 10.0.0.0/24: {error}."
-        )
+        ) from error
     if (
         network.version != 4
         or not network.is_private
