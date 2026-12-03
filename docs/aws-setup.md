@@ -13,7 +13,8 @@ before development.
 
 Certificates to set up HTTPS connections should be created manually in AWS certificate manager.
 This is not automated due to AWS requiring manual verification of the domain ownership.
-Once created take the ARN of the certificate and set that ARN in environment_variables.
+Once created, copy the ID after `certificate/` in its ARN into `CERTIFICATE_ID` in
+`config/<explorer>/<env>.yaml`.
 
 ![ACM certificate](./acm-certificate.png)
 
@@ -24,57 +25,10 @@ Secrets can be manually created in the
 When naming your secret make sure that the secret does not end in a pattern that matches
 `-??????`, this will cause issues with how AWS CDK looks up secrets.
 
-To pass secrets to a container set the secrets manager `container_secrets`
-when creating a `ServiceProp` object. You'll be creating a list of `ServiceSecret` objects:
-
-```python
-from src.service_props import ServiceProps, ServiceSecret
-
-app_service_props = ServiceProps(
-    container_name="app",
-    container_port=443,
-    container_memory_reservation=1024,
-    container_location="ghcr.io/sage-bionetworks/app:v1.0",
-    container_secrets=[
-        ServiceSecret(
-            secret_name="app/dev/DATABASE",
-            environment_key="NAME_OF_ENVIRONMENT_VARIABLE_SET_FOR_CONTAINER",
-        ),
-        ServiceSecret(
-            secret_name="app/dev/PASSWORD",
-            environment_key="SINGLE_VALUE_SECRET",
-        )
-    ]
-)
-```
-
-For example, the KVs for `app/dev/DATABASE` could be:
-
-```json
-{
-  "DATABASE_USER": "maria",
-  "DATABASE_PASSWORD": "password"
-}
-```
-
-And the value for `app/dev/PASSWORD` could be: `password`
-
-In the application (Python) code the secrets may be loaded into a dict using code like:
-
-```python
-import json
-import os
-
-all_secrets_dict = json.loads(os.environ["NAME_OF_ENVIRONMENT_VARIABLE_SET_FOR_CONTAINER"])
-```
-
-In the case of a single value you may load the value like:
-
-```python
-import os
-
-my_secret = os.environ.get("SINGLE_VALUE_SECRET", None)
-```
+Containers get secrets through `container_secrets` on their `ServiceProps` in [app.py](../app.py).
+`app.py` is shared by every explorer, so a secret added there must exist for every explorer
+environment that deploys. Name it after the environment, e.g. `<explorer>-<env>-<name>`.
+Today the only container secret is the DocumentDB master password, which CDK creates.
 
 ![Secrets Manager secret](./secrets-manager-secret.png)
 
@@ -88,15 +42,16 @@ deployment of the application to make the application available at the desired
 URL. The CDK application exports the DNS name of the Application Load Balancer
 to be consumed in org-formation. [An example PR setting up a CNAME](https://github.com/Sage-Bionetworks-IT/organizations-infra/pull/1299).
 
-Login to the AWS cloudformation console and navigate to the deployed stack `app-load-balancer`
+Login to the AWS cloudformation console and navigate to the deployed stack
+`<explorer>-<env>-load-balancer`, e.g. `qtl-dev-load-balancer`,
 and click on the `Outputs` tab. On the row whose key is `LoadBalancerDNS` look for the
-value in the `Export Name` column, e.g., `app-dev-load-balancer-dns`.
+value in the `Export Name` column, e.g., `qtl-dev-load-balancer-dns`.
 ![Cloudformation Load Balancer](./cloudformation-load-balancer.png)
 
 Now use the name in the `TargetHostName` definition, for example:
 
 ```
-TargetHostName: !CopyValue [!Sub 'app-dev-load-balancer-dns', !Ref DnTDevAccount]
+TargetHostName: !CopyValue [!Sub 'qtl-dev-load-balancer-dns', !Ref DnTDevAccount]
 ```
 
 (You would also replace `DnTDevAccount` with the name of the account in which the application is deployed.)
@@ -137,62 +92,40 @@ Resource handler returned message: "Error occurred during operation 'ECS Deploym
 
 There are a few items that need to be manually bootstrapped before deploying the application.
 
-- Add secrets to the AWS Secrets Manager
-- Create an [ACM certificate for the application](#Certificates) using the AWS Certificates Manager
-- Add or edit `config/<explorer>/<env>.yaml` with the settings for each environment (see [Configuration](../README.md#configuration)).
-- Update references to the docker images in [app.py](../app.py)
-  (i.e. `ghcr.io/sage-bionetworks/app-xxx:<tag>`)
-- (Optional) Update the `ServiceProps` objects in [app.py](../app.py) with parameters specific to
-  each container.
-
-## Login with the AWS CLI
-
-> [!NOTE]
-> This and the following sections assume that you are working in the AWS account
-> `org-sagebase-itsandbox` with the role `Developer` and that you are deploying
-> to the `us-east-1` region. If this assumption is correct, you should be able
-> to simply copy-paste the following commands, otherwise adapting the
-> configuration should be straightforward.
-
-Create the config file if it doesn't exist yet.
-
-```console
-mkdir ~/.aws && touch ~/.aws/config
-```
-
-As a Developer working in Sage IT Sandbox AWS account, add the following profile to the config file.
-
-```ini
-[profile itsandbox-dev]
-sso_start_url = https://d-906769aa66.awsapps.com/start
-sso_region = us-east-1
-sso_account_id = XXXXXXXXX
-sso_role_name = Developer
-```
-
-Login with the AWS CLI:
-
-```console
-aws --profile itsandbox-dev sso login
-```
+- Add any secrets the environment needs to the AWS Secrets Manager (see [Secrets](#secrets)).
+- Create an [ACM certificate for the application](#certificates) using the AWS Certificates Manager.
+- Add the config file, GitHub environment and deployable target as described in
+  [Adding an explorer or environment](../README.md#adding-an-explorer-or-environment).
+- Check that the `<explorer>-app`, `<explorer>-api` and `<explorer>-apex` images exist in GHCR
+  (`ghcr.io/sage-bionetworks/<explorer>-app` and so on). `app.py` derives the image names from the
+  explorer name and the tag from `APP_VERSION`, so don't edit image references or `ServiceProps` in
+  `app.py` for one explorer: that changes every explorer.
 
 ## Deploy
 
-Deployment requires setting up an [AWS profile](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-quickstart.html)
-then executing the following command:
+Deploys run from `main` through the deploy workflow; see
+[How deploys work](../README.md#how-deploys-work). Don't run `cdk deploy` from a laptop: the next
+deploy from `main` would overwrite it, and nothing would record what was deployed.
+
+## Login with the AWS CLI
+
+The commands below need an AWS CLI session in the environment's account, with your own SSO profile:
 
 ```console
-env $(cat .env | xargs) AWS_PROFILE=itsandbox-dev AWS_DEFAULT_REGION=us-east-1 uv run cdk deploy --all
+aws sso login --profile <profile>
 ```
 
 ## Force new deployment
 
 ```console
-AWS_PROFILE=itsandbox-dev AWS_DEFAULT_REGION=us-east-1 aws ecs update-service \
+AWS_PROFILE=<profile> AWS_DEFAULT_REGION=us-east-1 aws ecs update-service \
   --cluster <cluster-name> \
   --service <service-name> \
   --force-new-deployment
 ```
+
+The cluster and services are in the `<explorer>-<env>-ecs` and `<explorer>-<env>-app`, `-api` and
+`-apex` stacks.
 
 # Execute a command from a container running on ECS
 
@@ -202,9 +135,9 @@ Once a container has been deployed successfully it is accessible for debugging u
 Example to get an interactive shell run into a container:
 
 ```console
-AWS_PROFILE=itsandbox-dev AWS_DEFAULT_REGION=us-east-1 aws ecs execute-command \
-  --cluster AppEcs-ClusterEB0386A7-BygXkQgSvdjY \
-  --task a2916461f65747f390fd3e29f1b387d8 \
-  --container app-mariadb \
+AWS_PROFILE=<profile> AWS_DEFAULT_REGION=us-east-1 aws ecs execute-command \
+  --cluster <cluster-name> \
+  --task <task-id> \
+  --container <explorer>-api \
   --command "/bin/sh" --interactive
 ```
