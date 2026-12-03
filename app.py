@@ -3,6 +3,7 @@ from os import environ
 import aws_cdk as cdk
 from aws_cdk import aws_ec2 as ec2
 
+from src.container_health_check import java_health_check, node_health_check
 from src.ecs_stack import EcsStack
 from src.helpers.github_helpers import get_image_version, get_short_commit_sha
 from src.load_balancer_stack import LoadBalancerStack
@@ -31,6 +32,7 @@ environment_tags = config.tags
 ghcr_package_version = config.app_version
 docdb_master_username = "master"
 mongodb_port = 27017
+app_port = 4200
 vpn_cidr = "10.1.0.0/16"
 
 # Resolve image tags for each service
@@ -120,6 +122,7 @@ api_props = ServiceProps(
     ],
     auto_scale_min_capacity=config.auto_scale_capacity.min,
     auto_scale_max_capacity=config.auto_scale_capacity.max,
+    container_healthcheck=java_health_check(),
 )
 api_stack = ServiceStack(
     scope=cdk_app,
@@ -137,7 +140,7 @@ api_stack.service.connections.allow_to_default_port(
 app_props = ServiceProps(
     container_name=app_name,
     container_location=f"ghcr.io/sage-bionetworks/{app_name}:{app_version}",
-    container_port=4200,
+    container_port=app_port,
     container_memory_reservation=1024,
     container_env_vars={
         "APP_VERSION": app_version,
@@ -153,6 +156,7 @@ app_props = ServiceProps(
     # TODO(EX-161): add the qtl-sentry-dsn secret as SENTRY_DSN once it exists in Secrets Manager
     auto_scale_min_capacity=config.auto_scale_capacity.min,
     auto_scale_max_capacity=config.auto_scale_capacity.max,
+    container_healthcheck=node_health_check(app_port),
 )
 app_stack = ServiceStack(
     scope=cdk_app,
