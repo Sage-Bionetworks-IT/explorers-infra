@@ -6,6 +6,7 @@ from botocore.stub import Stubber
 
 from tools.data_import import (
     CANCEL_REASON,
+    DataImportError,
     ImportResult,
     ImportStack,
     LogFollower,
@@ -116,7 +117,7 @@ def test_missing_outputs_stop_with_a_message():
                 ]
             },
         )
-        with pytest.raises(SystemExit, match="missing the outputs ClusterName"):
+        with pytest.raises(DataImportError, match="missing the outputs ClusterName"):
             read_import_stack(cloudformation, "example-dev-data-import")
 
 
@@ -163,7 +164,7 @@ def test_a_task_that_aws_refuses_stops_with_its_reason(ecs):
         "run_task",
         {"tasks": [], "failures": [{"reason": "RESOURCE:MEMORY"}]},
     )
-    with pytest.raises(SystemExit, match="RESOURCE:MEMORY"):
+    with pytest.raises(DataImportError, match="RESOURCE:MEMORY"):
         start_import(ecs, STACK, started_by="github-123")
 
 

@@ -219,5 +219,5 @@ def test_data_import_plans_only_the_chosen_target_without_an_app_deploy(repo):
 
 def test_data_import_refuses_a_target_that_isnt_deployable(repo):
     head = commit_config(repo, VALID_CONFIG, "config")
-    with pytest.raises(SystemExit, match="qtl/prod isn't deployable"):
+    with pytest.raises(ConfigError, match="qtl/prod isn't deployable"):
         plan_data_import("qtl/prod", head, repo)

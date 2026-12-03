@@ -42,6 +42,10 @@ REQUIRED_OUTPUTS = (
 )
 
 
+class DataImportError(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True)
 class ImportStack:
     cluster: str
@@ -75,7 +79,7 @@ def read_import_stack(cloudformation: Any, name: str) -> ImportStack:
     }
     missing = [key for key in REQUIRED_OUTPUTS if not outputs.get(key)]
     if missing:
-        raise SystemExit(
+        raise DataImportError(
             f"Stack {name} is missing the outputs {', '.join(missing)}. "
             "Deploy the environment, then run the import again."
         )
@@ -115,7 +119,7 @@ def start_import(ecs: Any, stack: ImportStack, started_by: str) -> str:
             f"{failure.get('reason')}: {failure.get('detail', '')}".strip(": ")
             for failure in response.get("failures", [])
         )
-        raise SystemExit(
+        raise DataImportError(
             f"The data import task did not start ({reasons or 'no task returned'}). "
             "The database was not changed."
         )
@@ -248,21 +252,22 @@ def main() -> None:
 
     region = os.getenv("AWS_REGION") or DEFAULT_REGION
     ecs = boto3.client("ecs", region_name=region)
-    stack = read_import_stack(
-        boto3.client("cloudformation", region_name=region),
-        stack_name(args.explorer, args.environment),
-    )
-
-    running = running_import_tasks(ecs, stack)
-    if running:
-        raise SystemExit(
-            f"Another data import for {target} is running: {', '.join(running)}. "
-            "Wait for it to finish or stop it, then run this again."
+    try:
+        stack = read_import_stack(
+            boto3.client("cloudformation", region_name=region),
+            stack_name(args.explorer, args.environment),
         )
-
-    task_arn = start_import(
-        ecs, stack, started_by=f"github-{os.getenv('GITHUB_RUN_ID', 'manual')}"
-    )
+        running = running_import_tasks(ecs, stack)
+        if running:
+            raise DataImportError(
+                f"Another data import for {target} is running: {', '.join(running)}. "
+                "Wait for it to finish or stop it, then run this again."
+            )
+        task_arn = start_import(
+            ecs, stack, started_by=f"github-{os.getenv('GITHUB_RUN_ID', 'manual')}"
+        )
+    except DataImportError as error:
+        raise SystemExit(str(error))
     write_github_file("GITHUB_OUTPUT", f"task_arn={task_arn}\n")
     logger.info("Started %s", task_arn)
 

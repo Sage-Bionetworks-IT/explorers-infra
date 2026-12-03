@@ -185,12 +185,12 @@ def plan_from_git(
 def plan_data_import(target: str, head: str, cwd: Path) -> list[TargetPlan]:
     """The one target a manual data import runs against, without an app deploy"""
     if target not in DEPLOYABLE_TARGETS:
-        raise SystemExit(
+        raise ConfigError(
             f"{target} isn't deployable. Choose one of {', '.join(DEPLOYABLE_TARGETS)}."
         )
     config = read_config_at(head, target, cwd)
     if config is None:
-        raise SystemExit(f"{target_config_path(target)} doesn't exist at {head}.")
+        raise ConfigError(f"{target_config_path(target)} doesn't exist at {head}.")
     explorer, environment = target.split("/")
     parsed = parse_config(config, explorer, environment, target_config_path(target))
     return [
