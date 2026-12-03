@@ -48,4 +48,3 @@ jobs:
       explorer: ${{ inputs.explorer }}
       environment: ${{ inputs.environment }}
       role-to-assume: ${{ inputs.aws-role-arn }}
-      role-session-name: ${{ github.repository_owner }}-${{ github.event.repository.name }}-${{ github.run_id }}

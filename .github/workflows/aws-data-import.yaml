@@ -15,9 +15,6 @@ on:
       role-to-assume:
         required: true
         type: string
-      role-session-name:
-        required: true
-        type: string
       explorer:
         required: true
         type: string
@@ -51,7 +48,8 @@ jobs:
         with:
           aws-region: ${{ inputs.aws-region }}
           role-to-assume: ${{ inputs.role-to-assume }}
-          role-session-name: ${{ inputs.role-session-name }}
+          # Names the target so CloudTrail can tell apart targets that share a role. STS allows 64 characters.
+          role-session-name: ${{ github.event.repository.name }}-${{ github.run_id }}-${{ inputs.explorer }}-${{ inputs.environment }}
       - name: Run data import
         id: import
         run: uv run python -m tools.data_import --explorer "$EXPLORER" --environment "$ENVIRONMENT"

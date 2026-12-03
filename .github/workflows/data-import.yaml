@@ -44,4 +44,3 @@ jobs:
       explorer: ${{ fromJSON(needs.plan.outputs.matrix)[0].explorer }}
       environment: ${{ fromJSON(needs.plan.outputs.matrix)[0].environment }}
       role-to-assume: ${{ fromJSON(needs.plan.outputs.matrix)[0].aws_role_arn }}
-      role-session-name: ${{ github.repository_owner }}-${{ github.event.repository.name }}-${{ github.run_id }}
