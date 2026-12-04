@@ -8,7 +8,7 @@ from aws_cdk import aws_logs as logs
 from aws_cdk import aws_secretsmanager as sm
 from constructs import Construct
 
-TASK_CPU = 1024
+TASK_CPU = 2048
 TASK_MEMORY_MIB = 4096
 LOG_RETENTION = logs.RetentionDays.ONE_YEAR
 LOG_STREAM_PREFIX = "data-load"
