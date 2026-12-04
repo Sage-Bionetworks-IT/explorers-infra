@@ -6,8 +6,8 @@ on:
   # Manual runs deploy every deployable target, e.g. to pick up new `edge` images.
   workflow_dispatch:
     inputs:
-      import-data:
-        description: Also import the data release after the app deploys
+      load-data:
+        description: Also load data
         type: boolean
         default: false
 
@@ -60,4 +60,4 @@ jobs:
       explorer: ${{ matrix.explorer }}
       environment: ${{ matrix.environment }}
       aws-role-arn: ${{ matrix.aws_role_arn }}
-      import-data: ${{ inputs.import-data == true }}
+      load-data: ${{ inputs.load-data == true }}

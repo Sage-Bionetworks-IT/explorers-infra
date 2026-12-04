@@ -1,10 +1,10 @@
-"""Run one data import as a Fargate task and follow it until it stops.
+"""Run one data load as a Fargate task and follow it until it stops.
 
 Usage (in CI, with AWS credentials for the target's account):
-    python -m tools.data_import --explorer qtl --environment dev
+    python -m tools.data_load --explorer qtl --environment dev
 
-Reads the task, network and log settings from the `<explorer>-<env>-data-import`
-stack's outputs, refuses to start while another import of that environment is
+Reads the task, network and log settings from the `<explorer>-<env>-data-load`
+stack's outputs, refuses to start while another load of that environment is
 running, then starts the task, prints its log, and exits with 0 only if the
 loader succeeded. The task ARN goes to $GITHUB_OUTPUT as soon as the task
 starts, so a cancelled run can still stop it.
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_REGION = "us-east-1"
 POLL_SECONDS = 15
 STOPPED = "STOPPED"
-CANCEL_REASON = "The GitHub Actions run that started this import was cancelled"
+CANCEL_REASON = "The GitHub Actions run that started this load was cancelled"
 # ECS rejects a longer startedBy value.
 STARTED_BY_MAX_LENGTH = 36
 REQUIRED_OUTPUTS = (
@@ -42,12 +42,12 @@ REQUIRED_OUTPUTS = (
 )
 
 
-class DataImportError(RuntimeError):
+class DataLoadError(RuntimeError):
     pass
 
 
 @dataclass(frozen=True)
-class ImportStack:
+class LoadStack:
     cluster: str
     family: str
     subnet_ids: list[str]
@@ -57,7 +57,7 @@ class ImportStack:
 
 
 @dataclass(frozen=True)
-class ImportResult:
+class LoadResult:
     exit_code: int | None
     stopped_reason: str
     container_reason: str | None
@@ -68,10 +68,10 @@ class ImportResult:
 
 
 def stack_name(explorer: str, environment: str) -> str:
-    return f"{explorer}-{environment}-data-import"
+    return f"{explorer}-{environment}-data-load"
 
 
-def read_import_stack(cloudformation: Any, name: str) -> ImportStack:
+def read_load_stack(cloudformation: Any, name: str) -> LoadStack:
     stack = cloudformation.describe_stacks(StackName=name)["Stacks"][0]
     outputs = {
         output["OutputKey"]: output["OutputValue"]
@@ -79,11 +79,11 @@ def read_import_stack(cloudformation: Any, name: str) -> ImportStack:
     }
     missing = [key for key in REQUIRED_OUTPUTS if not outputs.get(key)]
     if missing:
-        raise DataImportError(
+        raise DataLoadError(
             f"Stack {name} is missing the outputs {', '.join(missing)}. "
-            "Deploy the environment, then run the import again."
+            "Deploy the environment, then run the load again."
         )
-    return ImportStack(
+    return LoadStack(
         cluster=outputs["ClusterName"],
         family=outputs["TaskDefinitionFamily"],
         subnet_ids=outputs["SubnetIds"].split(","),
@@ -93,13 +93,13 @@ def read_import_stack(cloudformation: Any, name: str) -> ImportStack:
     )
 
 
-def running_import_tasks(ecs: Any, stack: ImportStack) -> list[str]:
+def running_load_tasks(ecs: Any, stack: LoadStack) -> list[str]:
     return ecs.list_tasks(
         cluster=stack.cluster, family=stack.family, desiredStatus="RUNNING"
     )["taskArns"]
 
 
-def start_import(ecs: Any, stack: ImportStack, started_by: str) -> str:
+def start_load(ecs: Any, stack: LoadStack, started_by: str) -> str:
     response = ecs.run_task(
         cluster=stack.cluster,
         taskDefinition=stack.family,
@@ -119,16 +119,16 @@ def start_import(ecs: Any, stack: ImportStack, started_by: str) -> str:
             f"{failure.get('reason')}: {failure.get('detail', '')}".strip(": ")
             for failure in response.get("failures", [])
         )
-        raise DataImportError(
-            f"The data import task did not start ({reasons or 'no task returned'}). "
+        raise DataLoadError(
+            f"The data load task did not start ({reasons or 'no task returned'}). "
             "The database was not changed."
         )
     return response["tasks"][0]["taskArn"]
 
 
-def log_stream_name(stack: ImportStack, task_arn: str) -> str:
+def log_stream_name(stack: LoadStack, task_arn: str) -> str:
     task_id = task_arn.rsplit("/", 1)[-1]
-    return f"import/{stack.container}/{task_id}"
+    return f"load/{stack.container}/{task_id}"
 
 
 def format_log_line(message: str) -> str:
@@ -181,26 +181,26 @@ def describe_task(ecs: Any, cluster: str, task_arn: str) -> dict:
     return ecs.describe_tasks(cluster=cluster, tasks=[task_arn])["tasks"][0]
 
 
-def import_result(task: dict, container: str) -> ImportResult:
+def load_result(task: dict, container: str) -> LoadResult:
     details = next(
         (item for item in task.get("containers", []) if item["name"] == container),
         {},
     )
-    return ImportResult(
+    return LoadResult(
         exit_code=details.get("exitCode"),
         stopped_reason=task.get("stoppedReason", ""),
         container_reason=details.get("reason"),
     )
 
 
-def follow_import(
+def follow_load(
     ecs: Any,
     follower: LogFollower,
-    stack: ImportStack,
+    stack: LoadStack,
     task_arn: str,
     sleep: Callable[[float], None] = time.sleep,
     poll_seconds: float = POLL_SECONDS,
-) -> ImportResult:
+) -> LoadResult:
     """Print the task's log until it stops, then return how it ended"""
     while True:
         for line in follower.read_new_lines():
@@ -210,17 +210,17 @@ def follow_import(
             # Lines written just before the stop arrive a few seconds late.
             for line in follower.read_new_lines():
                 print(format_log_line(line), flush=True)
-            return import_result(task, stack.container)
+            return load_result(task, stack.container)
         sleep(poll_seconds)
 
 
-def stop_import(ecs: Any, cluster: str, task_arn: str) -> None:
+def stop_load(ecs: Any, cluster: str, task_arn: str) -> None:
     ecs.stop_task(cluster=cluster, task=task_arn, reason=CANCEL_REASON)
 
 
-def summary_lines(target: str, task_arn: str, result: ImportResult) -> list[str]:
+def summary_lines(target: str, task_arn: str, result: LoadResult) -> list[str]:
     outcome = "succeeded" if result.succeeded else "failed"
-    lines = [f"- **{target}**: data import {outcome}", f"- Task: `{task_arn}`"]
+    lines = [f"- **{target}**: data load {outcome}", f"- Task: `{task_arn}`"]
     if result.exit_code is None:
         lines.append("- The loader never started or was killed, so it has no exit code")
     else:
@@ -253,20 +253,20 @@ def main() -> None:
     region = os.getenv("AWS_REGION") or DEFAULT_REGION
     ecs = boto3.client("ecs", region_name=region)
     try:
-        stack = read_import_stack(
+        stack = read_load_stack(
             boto3.client("cloudformation", region_name=region),
             stack_name(args.explorer, args.environment),
         )
-        running = running_import_tasks(ecs, stack)
+        running = running_load_tasks(ecs, stack)
         if running:
-            raise DataImportError(
-                f"Another data import for {target} is running: {', '.join(running)}. "
+            raise DataLoadError(
+                f"Another data load for {target} is running: {', '.join(running)}. "
                 "Wait for it to finish or stop it, then run this again."
             )
-        task_arn = start_import(
+        task_arn = start_load(
             ecs, stack, started_by=f"github-{os.getenv('GITHUB_RUN_ID', 'manual')}"
         )
-    except DataImportError as error:
+    except DataLoadError as error:
         raise SystemExit(str(error))
     write_github_file("GITHUB_OUTPUT", f"task_arn={task_arn}\n")
     logger.info("Started %s", task_arn)
@@ -279,9 +279,9 @@ def main() -> None:
         log_stream_name(stack, task_arn),
     )
     try:
-        result = follow_import(ecs, follower, stack, task_arn)
+        result = follow_load(ecs, follower, stack, task_arn)
     except KeyboardInterrupt:
-        stop_import(ecs, stack.cluster, task_arn)
+        stop_load(ecs, stack.cluster, task_arn)
         logger.warning("Cancelled: asked ECS to stop %s", task_arn)
         sys.exit(130)
 
@@ -289,7 +289,7 @@ def main() -> None:
     for line in lines:
         logger.info(line)
     write_github_file(
-        "GITHUB_STEP_SUMMARY", "### Data import\n\n" + "\n".join(lines) + "\n"
+        "GITHUB_STEP_SUMMARY", "### Data load\n\n" + "\n".join(lines) + "\n"
     )
     sys.exit(0 if result.succeeded else 1)
 

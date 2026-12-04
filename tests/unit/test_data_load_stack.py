@@ -5,11 +5,11 @@ import aws_cdk.assertions as assertions
 import pytest
 from aws_cdk import aws_ec2 as ec2
 
-from src.data_import_stack import (
+from src.data_load_stack import (
     LOG_STREAM_PREFIX,
     TASK_CPU,
     TASK_MEMORY_MIB,
-    DataImportStack,
+    DataLoadStack,
     synapse_token_secret_name,
 )
 from src.docdb_props import DocdbProps
@@ -39,9 +39,9 @@ def template() -> assertions.Template:
         ),
     )
     ecs_stack = EcsStack(app, "Ecs", vpc=network.vpc, namespace="dev.example.org")
-    stack = DataImportStack(
+    stack = DataLoadStack(
         app,
-        "DataImport",
+        "DataLoad",
         explorer="example",
         environment="dev",
         image_version="edge",
@@ -60,7 +60,7 @@ def test_task_runs_the_explorer_data_image(template):
     template.has_resource_properties(
         "AWS::ECS::TaskDefinition",
         {
-            "Family": "example-dev-data-import",
+            "Family": "example-dev-data-load",
             "Cpu": str(TASK_CPU),
             "Memory": str(TASK_MEMORY_MIB),
             "ContainerDefinitions": [
@@ -97,7 +97,7 @@ def test_task_gets_the_loader_settings_and_secrets(template):
     )
 
 
-def test_documentdb_accepts_the_import_task_on_its_port(template):
+def test_documentdb_accepts_the_load_task_on_its_port(template):
     template.has_resource_properties(
         "AWS::EC2::SecurityGroupIngress",
         {
@@ -114,7 +114,7 @@ def test_logs_are_kept_for_a_year_and_outlive_the_stack(template):
         "AWS::Logs::LogGroup",
         {
             "Properties": {
-                "LogGroupName": "/example/dev/data-import",
+                "LogGroupName": "/example/dev/data-load",
                 "RetentionInDays": 365,
             },
             "DeletionPolicy": "Retain",
@@ -146,5 +146,5 @@ def test_synapse_token_comes_from_a_secret_created_by_hand(template):
         "ContainerName",
     ],
 )
-def test_outputs_what_the_import_run_needs(template, output):
+def test_outputs_what_the_load_run_needs(template, output):
     template.has_output(output, {})

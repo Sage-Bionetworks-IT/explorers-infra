@@ -53,8 +53,8 @@ explorer's `data-release.json`, which is built into its data image. For example:
 }
 ```
 
-Releasing new data means a sage-monorepo PR, then an import run here. App deploys don't reload
-data unless **Also import the data release** is ticked, so the import is its own step.
+Releasing new data means a sage-monorepo PR, then a load run here. App deploys don't reload
+data unless **Also load data** is ticked, so the load is its own step.
 
 1. In sage-monorepo, set `dataFile` and `dataVersion` in
    `apps/qtl/data/src/data/data-release.json` and merge the PR. If the release adds, removes or
@@ -62,37 +62,37 @@ data unless **Also import the data release** is ticked, so the import is its own
 2. Wait for the
    [ci workflow](https://github.com/Sage-Bionetworks/sage-monorepo/actions/workflows/ci.yml) to
    publish the new `qtl-data:edge` image to GHCR.
-3. Run the [data-import workflow](https://github.com/Sage-Bionetworks-IT/explorers-infra/actions/workflows/data-import.yaml):
-   **Actions → data-import → Run workflow** on `main`, with target `qtl/dev`. If the app changed
-   too, run the deploy workflow with **Also import the data release** ticked instead: it deploys
-   the app first, then imports.
-4. Follow the import's log in the run. A failed import fails the run.
+3. Run the [data-load workflow](https://github.com/Sage-Bionetworks-IT/explorers-infra/actions/workflows/data-load.yaml):
+   **Actions → data-load → Run workflow** on `main`, with target `qtl/dev`. If the app changed
+   too, run the deploy workflow with **Also load data** ticked instead: it deploys
+   the app first, then loads.
+4. Follow the load's log in the run. A failed load fails the run.
 5. Confirm that `https://dev.xqtlexplorer.adknowledgeportal.org/api/v1/data-version` returns the
    new version.
 
 To roll back, put the previous `dataFile`, `dataVersion` and any `collections.json` change back
-in a new sage-monorepo PR, then import again.
+in a new sage-monorepo PR, then load again.
 
-Stage and prod import the release in their own image tag, once they're deployable
+Stage and prod load the release in their own image tag, once they're deployable
 ([EX-169](https://sagebionetworks.jira.com/browse/EX-169)).
 
-Before the first import into an environment, create its Synapse token secret; see
+Before the first load into an environment, create its Synapse token secret; see
 [Secrets](./aws-setup.md#secrets).
 
-### If the import fails
+### If the load fails
 
-- The import loads the release into staging copies and swaps them in only after they pass their
+- The load puts the release into staging copies and swaps them in only after they pass their
   checks. The log's last record, `run_completed`, says what the site serves now in
   `live_release`: `previous` (the old release, unchanged), `new`, or `mixed` (the swap stopped
   partway, so some collections are on each release).
-- Run the import again to repair a `mixed` result or a failure such as a download error. It
-  imports the release in the current data image. If the release itself failed its checks, fix the
+- Run the load again to repair a `mixed` result or a failure such as a download error. It
+  loads the release in the current data image. If the release itself failed its checks, fix the
   data or roll back first.
-- The log is in the run and in CloudWatch under `/qtl/dev/data-import`, kept for a year. Checking
+- The log is in the run and in CloudWatch under `/qtl/dev/data-load`, kept for a year. Checking
   CloudWatch or the ECS task needs console access to the dev account (agora dev,
   `607346494281`).
-- "Another data import for qtl/dev is running" means an earlier import (task family
-  `qtl-dev-data-import`) is still going. Wait for it to finish, then run the import again.
+- "Another data load for qtl/dev is running" means an earlier load (task family
+  `qtl-dev-data-load`) is still going. Wait for it to finish, then run the load again.
   Stopping it during its swap can leave a `mixed` release.
 
 ## Staging deployment

@@ -10,7 +10,7 @@ from constructs import Construct
 TASK_CPU = 1024
 TASK_MEMORY_MIB = 4096
 LOG_RETENTION = logs.RetentionDays.ONE_YEAR
-LOG_STREAM_PREFIX = "import"
+LOG_STREAM_PREFIX = "load"
 
 
 def synapse_token_secret_name(explorer: str, environment: str) -> str:
@@ -18,8 +18,8 @@ def synapse_token_secret_name(explorer: str, environment: str) -> str:
     return f"{explorer}-{environment}-synapse-auth-token"
 
 
-class DataImportStack(cdk.Stack):
-    """Task definition, secrets, logs and network access for the data import."""
+class DataLoadStack(cdk.Stack):
+    """Task definition, secrets, logs and network access for the data load."""
 
     def __init__(
         self,
@@ -39,14 +39,14 @@ class DataImportStack(cdk.Stack):
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
-        name = f"{explorer}-{environment}-data-import"
+        name = f"{explorer}-{environment}-data-load"
 
         self.security_group = ec2.SecurityGroup(
             self,
             "SecurityGroup",
             vpc=vpc,
             security_group_name=name,
-            description="Data import task: outbound to Synapse, GHCR and DocumentDB",
+            description="Data load task: outbound to Synapse, GHCR and DocumentDB",
             allow_all_outbound=True,
         )
         # Lives here, not in the DocumentDB stack, so the two stacks don't
@@ -71,7 +71,7 @@ class DataImportStack(cdk.Stack):
         log_group = logs.LogGroup(
             self,
             "LogGroup",
-            log_group_name=f"/{explorer}/{environment}/data-import",
+            log_group_name=f"/{explorer}/{environment}/data-load",
             retention=LOG_RETENTION,
             removal_policy=cdk.RemovalPolicy.RETAIN,
         )

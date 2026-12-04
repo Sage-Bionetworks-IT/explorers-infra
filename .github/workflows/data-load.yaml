@@ -1,11 +1,11 @@
-# Manually import the data release in an environment's data image, without deploying the app.
-name: data-import
+# Manually load the data release in an environment's data image, without deploying the app.
+name: data-load
 
 on:
   workflow_dispatch:
     inputs:
       target:
-        description: Explorer environment to import into
+        description: Explorer environment to load into
         type: choice
         options: ['qtl/dev']
 
@@ -27,19 +27,19 @@ jobs:
           checksum: "6681d691eb7f9c00ac6a3af54252f7ab29ae72f0c8f95bdc7f9d1401c23ea868"
       - name: Install python dependencies
         run: uv sync --frozen --no-group dev
-      - name: Plan the import
+      - name: Plan the load
         id: plan
-        run: uv run python -m tools.deploy_plan --head "$HEAD_SHA" --data-import "$TARGET"
+        run: uv run python -m tools.deploy_plan --head "$HEAD_SHA" --data-load "$TARGET"
         env:
           HEAD_SHA: ${{ github.sha }}
           TARGET: ${{ inputs.target }}
-  data-import:
+  data-load:
     name: ${{ fromJSON(needs.plan.outputs.matrix)[0].target }}
     needs: plan
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/aws-data-import.yaml
+    uses: ./.github/workflows/aws-data-load.yaml
     with:
       explorer: ${{ fromJSON(needs.plan.outputs.matrix)[0].explorer }}
       environment: ${{ fromJSON(needs.plan.outputs.matrix)[0].environment }}

@@ -13,7 +13,7 @@ from src.service_stack import LoadBalancedServiceStack, ServiceStack
 from src.docdb_props import DocdbProps
 from src.docdb_stack import DocdbStack
 from src.config_loader import ConfigError, load_config
-from src.data_import_stack import DataImportStack
+from src.data_load_stack import DataLoadStack
 
 try:
     config = load_config(environ.get("EXPLORER"), environ.get("ENV"))
@@ -90,9 +90,9 @@ ecs_stack = EcsStack(
     namespace=fully_qualified_domain_name,
 )
 
-data_import_stack = DataImportStack(
+data_load_stack = DataLoadStack(
     scope=cdk_app,
-    construct_id=f"{stack_name_prefix}-data-import",
+    construct_id=f"{stack_name_prefix}-data-load",
     explorer=explorer,
     environment=environment,
     image_version=ghcr_package_version,

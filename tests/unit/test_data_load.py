@@ -4,31 +4,31 @@ import boto3
 import pytest
 from botocore.stub import Stubber
 
-from tools.data_import import (
+from tools.data_load import (
     CANCEL_REASON,
-    DataImportError,
-    ImportResult,
-    ImportStack,
+    DataLoadError,
+    LoadResult,
+    LoadStack,
     LogFollower,
-    follow_import,
+    follow_load,
     format_log_line,
-    import_result,
+    load_result,
     log_stream_name,
-    read_import_stack,
-    running_import_tasks,
-    start_import,
-    stop_import,
+    read_load_stack,
+    running_load_tasks,
+    start_load,
+    stop_load,
     summary_lines,
 )
 
 REGION = "us-east-1"
 TASK_ARN = "arn:aws:ecs:us-east-1:123456789012:task/example-cluster/abc123"
-STACK = ImportStack(
+STACK = LoadStack(
     cluster="example-cluster",
-    family="example-dev-data-import",
+    family="example-dev-data-load",
     subnet_ids=["subnet-1", "subnet-2"],
     security_group_id="sg-1",
-    log_group="/example/dev/data-import",
+    log_group="/example/dev/data-load",
     container="example-data",
 )
 OUTPUTS = {
@@ -39,7 +39,7 @@ OUTPUTS = {
     "LogGroupName": STACK.log_group,
     "ContainerName": STACK.container,
 }
-STREAM = "import/example-data/abc123"
+STREAM = "load/example-data/abc123"
 
 
 def client(service: str):
@@ -87,7 +87,7 @@ def test_reads_the_stack_outputs():
             {
                 "Stacks": [
                     {
-                        "StackName": "example-dev-data-import",
+                        "StackName": "example-dev-data-load",
                         "CreationTime": "2026-11-24T00:00:00Z",
                         "StackStatus": "CREATE_COMPLETE",
                         "Outputs": [
@@ -97,9 +97,9 @@ def test_reads_the_stack_outputs():
                     }
                 ]
             },
-            {"StackName": "example-dev-data-import"},
+            {"StackName": "example-dev-data-load"},
         )
-        assert read_import_stack(cloudformation, "example-dev-data-import") == STACK
+        assert read_load_stack(cloudformation, "example-dev-data-load") == STACK
 
 
 def test_missing_outputs_stop_with_a_message():
@@ -110,18 +110,18 @@ def test_missing_outputs_stop_with_a_message():
             {
                 "Stacks": [
                     {
-                        "StackName": "example-dev-data-import",
+                        "StackName": "example-dev-data-load",
                         "CreationTime": "2026-11-24T00:00:00Z",
                         "StackStatus": "CREATE_COMPLETE",
                     }
                 ]
             },
         )
-        with pytest.raises(DataImportError, match="missing the outputs ClusterName"):
-            read_import_stack(cloudformation, "example-dev-data-import")
+        with pytest.raises(DataLoadError, match="missing the outputs ClusterName"):
+            read_load_stack(cloudformation, "example-dev-data-load")
 
 
-def test_lists_running_imports_of_the_family(ecs):
+def test_lists_running_loads_of_the_family(ecs):
     ecs, stubber = ecs
     stubber.add_response(
         "list_tasks",
@@ -132,7 +132,7 @@ def test_lists_running_imports_of_the_family(ecs):
             "desiredStatus": "RUNNING",
         },
     )
-    assert running_import_tasks(ecs, STACK) == [TASK_ARN]
+    assert running_load_tasks(ecs, STACK) == [TASK_ARN]
 
 
 def test_starts_the_task_in_the_private_subnets(ecs):
@@ -155,7 +155,7 @@ def test_starts_the_task_in_the_private_subnets(ecs):
             },
         },
     )
-    assert start_import(ecs, STACK, started_by="github-123") == TASK_ARN
+    assert start_load(ecs, STACK, started_by="github-123") == TASK_ARN
 
 
 def test_a_task_that_aws_refuses_stops_with_its_reason(ecs):
@@ -164,8 +164,8 @@ def test_a_task_that_aws_refuses_stops_with_its_reason(ecs):
         "run_task",
         {"tasks": [], "failures": [{"reason": "RESOURCE:MEMORY"}]},
     )
-    with pytest.raises(DataImportError, match="RESOURCE:MEMORY"):
-        start_import(ecs, STACK, started_by="github-123")
+    with pytest.raises(DataLoadError, match="RESOURCE:MEMORY"):
+        start_load(ecs, STACK, started_by="github-123")
 
 
 def test_log_stream_follows_the_task_id():
@@ -228,7 +228,7 @@ def test_follow_waits_until_the_task_stops(ecs, logs, capsys):
     logs_stubber.add_response("get_log_events", {"events": [], "nextForwardToken": "b"})
     sleeps = []
 
-    result = follow_import(
+    result = follow_load(
         ecs, LogFollower(logs, STACK.log_group, STREAM), STACK, TASK_ARN, sleeps.append
     )
 
@@ -246,19 +246,19 @@ def test_follow_waits_until_the_task_stops(ecs, logs, capsys):
     ],
 )
 def test_result_comes_from_the_loader_exit_code(task, exit_code, succeeded):
-    result = import_result(task, STACK.container)
+    result = load_result(task, STACK.container)
     assert result.exit_code == exit_code
     assert result.succeeded is succeeded
 
 
 def test_summary_explains_a_task_that_never_ran():
-    result = ImportResult(
+    result = LoadResult(
         exit_code=None,
         stopped_reason="CannotPullContainerError: not found",
         container_reason=None,
     )
     lines = summary_lines("example/dev", TASK_ARN, result)
-    assert lines[0] == "- **example/dev**: data import failed"
+    assert lines[0] == "- **example/dev**: data load failed"
     assert "never started or was killed" in lines[2]
     assert "CannotPullContainerError" in lines[3]
 
@@ -270,7 +270,7 @@ def test_cancel_stops_the_task(ecs):
         {},
         {"cluster": STACK.cluster, "task": TASK_ARN, "reason": CANCEL_REASON},
     )
-    stop_import(ecs, STACK.cluster, TASK_ARN)
+    stop_load(ecs, STACK.cluster, TASK_ARN)
 
 
 def stub_clients(monkeypatch, ecs, logs):
@@ -281,7 +281,7 @@ def stub_clients(monkeypatch, ecs, logs):
         {
             "Stacks": [
                 {
-                    "StackName": "example-dev-data-import",
+                    "StackName": "example-dev-data-load",
                     "CreationTime": "2026-11-24T00:00:00Z",
                     "StackStatus": "CREATE_COMPLETE",
                     "Outputs": [
@@ -295,28 +295,28 @@ def stub_clients(monkeypatch, ecs, logs):
     stubber.activate()
     clients = {"ecs": ecs, "logs": logs, "cloudformation": cloudformation}
     monkeypatch.setattr(
-        "tools.data_import.boto3.client", lambda service, **_: clients[service]
+        "tools.data_load.boto3.client", lambda service, **_: clients[service]
     )
     monkeypatch.setattr(
         "sys.argv",
-        ["data_import", "--explorer", "example", "--environment", "dev"],
+        ["data_load", "--explorer", "example", "--environment", "dev"],
     )
 
 
-def test_main_refuses_while_another_import_runs(monkeypatch, ecs, logs):
-    from tools.data_import import main
+def test_main_refuses_while_another_load_runs(monkeypatch, ecs, logs):
+    from tools.data_load import main
 
     ecs, stubber = ecs
     stub_clients(monkeypatch, ecs, logs[0])
     stubber.add_response("list_tasks", {"taskArns": [TASK_ARN]})
-    with pytest.raises(SystemExit, match="Another data import for example/dev"):
+    with pytest.raises(SystemExit, match="Another data load for example/dev"):
         main()
 
 
 def test_main_stops_the_task_when_the_run_is_cancelled(
     monkeypatch, ecs, logs, tmp_path
 ):
-    from tools.data_import import main
+    from tools.data_load import main
 
     ecs, stubber = ecs
     output = tmp_path / "github_output"
@@ -333,7 +333,7 @@ def test_main_stops_the_task_when_the_run_is_cancelled(
     def cancelled(*args, **kwargs):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("tools.data_import.follow_import", cancelled)
+    monkeypatch.setattr("tools.data_load.follow_load", cancelled)
     with pytest.raises(SystemExit) as exit_info:
         main()
     assert exit_info.value.code == 130

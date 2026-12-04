@@ -3,7 +3,7 @@
 Usage (in CI):
     python -m tools.deploy_plan --base <sha before the push> --head <sha after it>
     python -m tools.deploy_plan --head <sha> --all   # manual run: deploy every target
-    python -m tools.deploy_plan --head <sha> --data-import qtl/dev   # manual data import
+    python -m tools.deploy_plan --head <sha> --data-load qtl/dev   # manual data load
 
 Writes `matrix` (JSON list of targets) and `has_targets` to $GITHUB_OUTPUT and a
 short explanation to $GITHUB_STEP_SUMMARY. Without those variables, prints the
@@ -38,7 +38,7 @@ CDK_CODE_DIRS: tuple[str, ...] = ("src/",)
 NULL_SHA = "0" * 40
 NO_BASE_REASON = "no earlier commit to compare against"
 MANUAL_RUN_REASON = "the workflow was run manually"
-DATA_IMPORT_REASON = "data import, run manually"
+DATA_LOAD_REASON = "data load, run manually"
 # Config paths as git sees them, relative to the repo root.
 REPO_CONFIG_DIR = Path(CONFIG_DIR_NAME)
 
@@ -182,8 +182,8 @@ def plan_from_git(
     )
 
 
-def plan_data_import(target: str, head: str, cwd: Path) -> list[TargetPlan]:
-    """The one target a manual data import runs against, without an app deploy"""
+def plan_data_load(target: str, head: str, cwd: Path) -> list[TargetPlan]:
+    """The one target a manual data load runs against, without an app deploy"""
     if target not in DEPLOYABLE_TARGETS:
         raise ConfigError(
             f"{target} isn't deployable. Choose one of {', '.join(DEPLOYABLE_TARGETS)}."
@@ -200,7 +200,7 @@ def plan_data_import(target: str, head: str, cwd: Path) -> list[TargetPlan]:
             environment=environment,
             aws_role_arn=parsed.aws_role_arn,
             app=False,
-            reason=DATA_IMPORT_REASON,
+            reason=DATA_LOAD_REASON,
         )
     ]
 
@@ -226,13 +226,13 @@ def main() -> None:
         "--all", action="store_true", help="deploy every deployable target"
     )
     parser.add_argument(
-        "--data-import", metavar="TARGET", help="plan a data import for one target"
+        "--data-load", metavar="TARGET", help="plan a data load for one target"
     )
     args = parser.parse_args()
 
     try:
-        if args.data_import:
-            plans = plan_data_import(args.data_import, args.head, Path.cwd())
+        if args.data_load:
+            plans = plan_data_load(args.data_load, args.head, Path.cwd())
         else:
             plans = plan_from_git(args.base, args.head, Path.cwd(), deploy_all=args.all)
     except (ConfigError, GitError) as error:
