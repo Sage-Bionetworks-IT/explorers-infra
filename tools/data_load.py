@@ -4,7 +4,7 @@ Usage (in CI, with AWS credentials for the target's account):
     python -m tools.data_load --explorer qtl --environment dev
 
 Reads the task, network and log settings from the `<explorer>-<env>-data-load`
-stack's outputs, refuses to start while another load of that environment is
+stack's outputs, refuses to start while another data load of that environment is
 running, then starts the task, prints its log, and exits with 0 only if the
 loader succeeded. The task ARN goes to $GITHUB_OUTPUT as soon as the task
 starts, so a cancelled run can still stop it.
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_REGION = "us-east-1"
 POLL_SECONDS = 15
 STOPPED = "STOPPED"
-CANCEL_REASON = "The GitHub Actions run that started this load was cancelled"
+CANCEL_REASON = "The GitHub Actions run that started this data load was cancelled"
 # ECS rejects a longer startedBy value.
 STARTED_BY_MAX_LENGTH = 36
 REQUIRED_OUTPUTS = (
@@ -81,7 +81,7 @@ def read_load_stack(cloudformation: Any, name: str) -> LoadStack:
     if missing:
         raise DataLoadError(
             f"Stack {name} is missing the outputs {', '.join(missing)}. "
-            "Deploy the environment, then run the load again."
+            "Deploy the environment, then run the data load again."
         )
     return LoadStack(
         cluster=outputs["ClusterName"],

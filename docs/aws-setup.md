@@ -37,7 +37,7 @@ Today the only container secret is the DocumentDB master password, which CDK cre
 
 Before the first data load into an environment, create a secret named
 `<explorer>-<env>-synapse-auth-token` (e.g. `qtl-dev-synapse-auth-token`) holding the Synapse
-personal access token the load downloads with, as plain text. The load task reads it by
+personal access token the data load downloads with, as plain text. The data load task reads it by
 that name; without it, the task fails to start.
 
 ## DNS

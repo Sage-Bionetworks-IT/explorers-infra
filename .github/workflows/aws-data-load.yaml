@@ -1,12 +1,12 @@
 # Reusable: run one data load task for an explorer environment and follow it to the end.
 name: aws-data-load
 
-# Shares the deploy's group, so a load never runs while a deploy changes its task.
+# Shares the deploy's group, so a data load never runs while a deploy changes its task.
 concurrency:
   group: ${{ inputs.explorer }}-${{ inputs.environment }}
   cancel-in-progress: false
   # Keeps every waiting run. By default a new run cancels the one already waiting,
-  # so a deploy and a load in this group could drop each other.
+  # so a deploy and a data load in this group could drop each other.
   queue: max
 
 on:
@@ -60,11 +60,11 @@ jobs:
           EXPLORER: ${{ inputs.explorer }}
           ENVIRONMENT: ${{ inputs.environment }}
       # A cancelled step gets only seconds to clean up, so stop the task here too.
-      - name: Stop the load task
+      - name: Stop the data load task
         if: cancelled() && steps.load.outputs.task_arn != ''
         run: |
           cluster="${TASK_ARN#*:task/}"
           aws ecs stop-task --cluster "${cluster%/*}" --task "$TASK_ARN" \
-            --reason "The GitHub Actions run that started this load was cancelled"
+            --reason "The GitHub Actions run that started this data load was cancelled"
         env:
           TASK_ARN: ${{ steps.load.outputs.task_arn }}

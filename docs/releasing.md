@@ -54,7 +54,7 @@ explorer's `data-release.json`, which is built into its data image. For example:
 ```
 
 Releasing new data means a sage-monorepo PR, then a load run here. App deploys don't reload
-data unless **Also load data** is ticked, so the load is its own step.
+data unless **Also load data** is ticked, so the data load is its own step.
 
 1. In sage-monorepo, set `dataFile` and `dataVersion` in
    `apps/qtl/data/src/data/data-release.json` and merge the PR. If the release adds, removes or
@@ -65,27 +65,27 @@ data unless **Also load data** is ticked, so the load is its own step.
 3. Run the [data-load workflow](https://github.com/Sage-Bionetworks-IT/explorers-infra/actions/workflows/data-load.yaml):
    **Actions → data-load → Run workflow** on `main`, with target `qtl/dev`. If the app changed
    too, run the deploy workflow with **Also load data** ticked instead: it deploys
-   the app first, then loads.
-4. Follow the load's log in the run. A failed load fails the run.
+   the app first, then loads the data.
+4. Follow the data load's log in the run. A failed data load fails the run.
 5. Confirm that `https://dev.xqtlexplorer.adknowledgeportal.org/api/v1/data-version` returns the
    new version.
 
 To roll back, put the previous `dataFile`, `dataVersion` and any `collections.json` change back
-in a new sage-monorepo PR, then load again.
+in a new sage-monorepo PR, then run the data load again.
 
 Stage and prod load the release in their own image tag, once they're deployable
 ([EX-169](https://sagebionetworks.jira.com/browse/EX-169)).
 
-Before the first load into an environment, create its Synapse token secret; see
+Before the first data load into an environment, create its Synapse token secret; see
 [Secrets](./aws-setup.md#secrets).
 
-### If the load fails
+### If the data load fails
 
-- The load puts the release into staging copies and swaps them in only after they pass their
+- The data load puts the release into staging copies and swaps them in only after they pass their
   checks. The log's last record, `run_completed`, says what the site serves now in
   `live_release`: `previous` (the old release, unchanged), `new`, or `mixed` (the swap stopped
   partway, so some collections are on each release).
-- Run the load again to repair a `mixed` result or a failure such as a download error. It
+- Run the data load again to repair a `mixed` result or a failure such as a download error. It
   loads the release in the current data image. If the release itself failed its checks, fix the
   data or roll back first.
 - The log is in the run and in CloudWatch under `/qtl/dev/data-load`, kept for a year. Checking
