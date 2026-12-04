@@ -7,6 +7,7 @@ import yaml
 from src.config_loader import ConfigError
 from tests.unit.example_config import VALID_CONFIG
 from tools.deploy_plan import (
+    DATA_LOAD_REASON,
     DEPLOYABLE_TARGETS,
     MANUAL_RUN_REASON,
     NO_BASE_REASON,
@@ -14,6 +15,7 @@ from tools.deploy_plan import (
     GitError,
     changed_files_between,
     plan_deploys,
+    plan_data_load,
     plan_from_git,
     summary_lines,
     target_base_config_path,
@@ -29,6 +31,14 @@ def configs(config: dict | None) -> dict[str, dict | None]:
 
 def test_qtl_dev_is_the_only_deployable_target():
     assert DEPLOYABLE_TARGETS == ("qtl/dev",)
+
+
+def test_data_load_workflow_offers_every_deployable_target():
+    workflow_path = Path(__file__).parents[2] / ".github/workflows/data-load.yaml"
+    workflow = yaml.safe_load(workflow_path.read_text())
+    # PyYAML reads the bare `on` key as the boolean True.
+    target_input = workflow[True]["workflow_dispatch"]["inputs"]["target"]
+    assert target_input["options"] == list(DEPLOYABLE_TARGETS)
 
 
 def test_config_change_deploys_that_target():
@@ -204,3 +214,18 @@ def test_malformed_yaml_at_a_commit_names_the_file(repo):
         ConfigError, match=f"{target_config_path(TARGET)} at .* is not valid YAML"
     ):
         plan_from_git(head, git(repo, "rev-parse", "HEAD"), repo)
+
+
+def test_data_load_plans_only_the_chosen_target_without_an_app_deploy(repo):
+    head = commit_config(repo, VALID_CONFIG, "config")
+    plans = plan_data_load(TARGET, head, repo)
+    assert [plan.target for plan in plans] == [TARGET]
+    assert plans[0].app is False
+    assert plans[0].aws_role_arn == VALID_CONFIG["AWS_ROLE_ARN"]
+    assert summary_lines(plans) == [f"- **{TARGET}**: {DATA_LOAD_REASON}"]
+
+
+def test_data_load_refuses_a_target_that_isnt_deployable(repo):
+    head = commit_config(repo, VALID_CONFIG, "config")
+    with pytest.raises(ConfigError, match="qtl/prod isn't deployable"):
+        plan_data_load("qtl/prod", head, repo)
