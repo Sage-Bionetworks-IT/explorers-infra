@@ -38,6 +38,15 @@ LOST_TRACK_REASON = (
 )
 # ECS can take a moment to show a task it just started; give it about a minute.
 MISSING_TASK_POLLS = 4
+# The loader's last record, and the fields that tell where the release stands after it.
+RUN_COMPLETED_EVENT = "run_completed"
+RUN_COMPLETED_FIELDS = (
+    "outcome",
+    "live_release",
+    "failed_step",
+    "collections_swapped",
+    "collections_not_swapped",
+)
 # ECS rejects a longer startedBy value.
 STARTED_BY_MAX_LENGTH = 36
 
@@ -155,6 +164,13 @@ def format_log_line(message: str) -> str:
         return message
     clock = str(record.get("time", ""))[11:19]
     line = f"{clock} {record.get('level', '')} {record.get('event') or '-'}: {record.get('message', '')}"
+    if record.get("event") == RUN_COMPLETED_EVENT:
+        details = [
+            f"{key}={', '.join(value) if isinstance(value, list) else value}"
+            for key in RUN_COMPLETED_FIELDS
+            if (value := record.get(key)) not in (None, [], "")
+        ]
+        line += "".join(f"\n  {detail}" for detail in details)
     if record.get("exception"):
         line += f"\n{record['exception']}"
     return line

@@ -223,6 +223,49 @@ def test_loader_records_become_short_lines():
     assert format_log_line("plain text") == "plain text"
 
 
+def test_the_last_record_says_where_the_release_stands():
+    record = {
+        "time": "2026-11-24T05:06:07.890+00:00",
+        "level": "ERROR",
+        "event": "run_completed",
+        "message": "Data load failed during step 'swap'",
+        "run_id": "abc",
+        "outcome": "failed",
+        "live_release": "mixed",
+        "failed_step": "swap",
+        "collections_swapped": ["eqtl_results", "genes"],
+        "collections_not_swapped": ["dataversion"],
+    }
+    assert format_log_line(json.dumps(record)).splitlines() == [
+        "05:06:07 ERROR run_completed: Data load failed during step 'swap'",
+        "  outcome=failed",
+        "  live_release=mixed",
+        "  failed_step=swap",
+        "  collections_swapped=eqtl_results, genes",
+        "  collections_not_swapped=dataversion",
+    ]
+
+
+def test_a_successful_last_record_skips_empty_fields():
+    record = {
+        "time": "2026-11-24T05:06:07.890+00:00",
+        "level": "INFO",
+        "event": "run_completed",
+        "message": "Data load completed for qtl v6",
+        "outcome": "succeeded",
+        "live_release": "new",
+        "failed_step": None,
+        "collections_swapped": ["eqtl_results"],
+        "collections_not_swapped": [],
+    }
+    assert format_log_line(json.dumps(record)).splitlines() == [
+        "05:06:07 INFO run_completed: Data load completed for qtl v6",
+        "  outcome=succeeded",
+        "  live_release=new",
+        "  collections_swapped=eqtl_results",
+    ]
+
+
 def test_follower_reads_each_line_once(logs):
     logs, stubber = logs
     stubber.add_client_error("get_log_events", "ResourceNotFoundException")
