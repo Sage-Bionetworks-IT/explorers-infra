@@ -9,6 +9,8 @@ from botocore.stub import Stubber
 from src.data_load_stack import LOG_STREAM_PREFIX
 from tools.data_load import (
     CANCEL_REASON,
+    FINAL_LOG_POLL_SECONDS,
+    FINAL_LOG_POLLS,
     LOST_TRACK_REASON,
     MISSING_TASK_POLLS,
     DataLoadError,
@@ -45,6 +47,14 @@ OUTPUTS = {
     "ContainerName": STACK.container,
 }
 STREAM = f"{LOG_STREAM_PREFIX}/example-data/abc123"
+RUN_COMPLETED = json.dumps(
+    {
+        "time": "2026-11-24T05:06:07.890+00:00",
+        "level": "INFO",
+        "event": "run_completed",
+        "message": "Data load completed",
+    }
+)
 
 
 def client(service: str):
@@ -303,7 +313,8 @@ def test_follow_waits_until_the_task_stops(ecs, logs, capsys):
     logs_stubber.add_response("get_log_events", {"events": [], "nextForwardToken": "a"})
     ecs_stubber.add_response("describe_tasks", {"tasks": [stopped_task(0)]})
     logs_stubber.add_response(
-        "get_log_events", {"events": [{"message": "done"}], "nextForwardToken": "b"}
+        "get_log_events",
+        {"events": [{"message": RUN_COMPLETED}], "nextForwardToken": "b"},
     )
     logs_stubber.add_response("get_log_events", {"events": [], "nextForwardToken": "b"})
     sleeps = []
@@ -314,7 +325,47 @@ def test_follow_waits_until_the_task_stops(ecs, logs, capsys):
 
     assert result.succeeded
     assert sleeps == [15]
-    assert capsys.readouterr().out.splitlines() == ["loading", "done"]
+    assert capsys.readouterr().out.splitlines() == [
+        "loading",
+        "05:06:07 INFO run_completed: Data load completed",
+    ]
+
+
+def test_follow_keeps_reading_until_the_last_record_arrives(ecs):
+    ecs, stubber = ecs
+    stubber.add_response("describe_tasks", {"tasks": [stopped_task(0)]})
+    follower = Mock()
+    follower.read_new_lines.side_effect = [[], [], [RUN_COMPLETED]]
+    sleeps = []
+
+    follow_load(ecs, follower, STACK, TASK_ARN, sleeps.append)
+
+    assert sleeps == [FINAL_LOG_POLL_SECONDS]
+    assert follower.read_new_lines.call_count == 3
+
+
+def test_follow_gives_up_on_a_last_record_that_never_arrives(ecs):
+    ecs, stubber = ecs
+    stubber.add_response("describe_tasks", {"tasks": [stopped_task(1)]})
+    sleeps = []
+
+    result = follow_load(ecs, quiet_follower(), STACK, TASK_ARN, sleeps.append)
+
+    assert not result.succeeded
+    assert sleeps == [FINAL_LOG_POLL_SECONDS] * (FINAL_LOG_POLLS - 1)
+
+
+def test_follow_doesnt_wait_once_the_last_record_is_in(ecs):
+    ecs, stubber = ecs
+    stubber.add_response("describe_tasks", {"tasks": [stopped_task(0)]})
+    follower = Mock()
+    follower.read_new_lines.return_value = [RUN_COMPLETED]
+    sleeps = []
+
+    follow_load(ecs, follower, STACK, TASK_ARN, sleeps.append)
+
+    assert sleeps == []
+    assert follower.read_new_lines.call_count == 1
 
 
 def quiet_follower() -> Mock:
@@ -331,9 +382,11 @@ def test_follow_waits_for_a_task_ecs_doesnt_show_yet(ecs):
     }
     stubber.add_response("describe_tasks", not_yet_visible)
     stubber.add_response("describe_tasks", {"tasks": [stopped_task(0)]})
+    follower = Mock()
+    follower.read_new_lines.side_effect = [[], [RUN_COMPLETED]]
     sleeps = []
 
-    result = follow_load(ecs, quiet_follower(), STACK, TASK_ARN, sleeps.append)
+    result = follow_load(ecs, follower, STACK, TASK_ARN, sleeps.append)
 
     assert result.succeeded
     assert sleeps == [15]

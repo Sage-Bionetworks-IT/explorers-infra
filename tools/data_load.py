@@ -47,6 +47,9 @@ RUN_COMPLETED_FIELDS = (
     "collections_swapped",
     "collections_not_swapped",
 )
+# The last lines reach CloudWatch a few seconds after the task stops; wait up to 30 seconds.
+FINAL_LOG_POLLS = 6
+FINAL_LOG_POLL_SECONDS = 5
 # ECS rejects a longer startedBy value.
 STARTED_BY_MAX_LENGTH = 36
 
@@ -154,13 +157,24 @@ def log_stream_name(stack: DataLoadStackOutputs, task_arn: str) -> str:
     return f"{LOG_STREAM_PREFIX}/{stack.container}/{task_id}"
 
 
-def format_log_line(message: str) -> str:
-    """Show the loader's JSON records as short readable lines"""
+def parse_record(message: str) -> dict | None:
+    """The loader's JSON record in a log line, or None for a plain line"""
     try:
         record = json.loads(message)
     except json.JSONDecodeError:
-        return message
-    if not isinstance(record, dict):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def is_run_completed(message: str) -> bool:
+    record = parse_record(message)
+    return record is not None and record.get("event") == RUN_COMPLETED_EVENT
+
+
+def format_log_line(message: str) -> str:
+    """Show the loader's JSON records as short readable lines"""
+    record = parse_record(message)
+    if record is None:
         return message
     clock = str(record.get("time", ""))[11:19]
     line = f"{clock} {record.get('level', '')} {record.get('event') or '-'}: {record.get('message', '')}"
@@ -234,9 +248,9 @@ def follow_load(
 ) -> LoadResult:
     """Print the task's log until it stops, then return how it ended"""
     missing_polls = 0
+    saw_last_record = False
     while True:
-        for line in follower.read_new_lines():
-            print(format_log_line(line), flush=True)
+        saw_last_record = print_new_lines(follower) or saw_last_record
         task = describe_task(ecs, stack.cluster, task_arn)
         if task is None:
             missing_polls += 1
@@ -245,11 +259,27 @@ def follow_load(
                     f"ECS still doesn't show {task_arn} after {missing_polls} checks"
                 )
         elif task.get("lastStatus") == STOPPED:
-            # Lines written just before the stop arrive a few seconds late.
-            for line in follower.read_new_lines():
-                print(format_log_line(line), flush=True)
+            if not saw_last_record:
+                print_final_lines(follower, sleep)
             return load_result(task, stack.container)
         sleep(poll_seconds)
+
+
+def print_new_lines(follower: LogFollower) -> bool:
+    """Print the lines that arrived since the last read; True if the loader's last record was one"""
+    lines = follower.read_new_lines()
+    for line in lines:
+        print(format_log_line(line), flush=True)
+    return any(is_run_completed(line) for line in lines)
+
+
+def print_final_lines(follower: LogFollower, sleep: Callable[[float], None]) -> None:
+    """Keep reading after the task stops until the loader's last record arrives, or give up"""
+    for attempt in range(FINAL_LOG_POLLS):
+        if attempt:
+            sleep(FINAL_LOG_POLL_SECONDS)
+        if print_new_lines(follower):
+            return
 
 
 def stop_load(
