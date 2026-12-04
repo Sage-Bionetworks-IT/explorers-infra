@@ -1,4 +1,5 @@
 import json
+from unittest.mock import Mock
 
 import boto3
 import pytest
@@ -8,6 +9,8 @@ from botocore.stub import Stubber
 from src.data_load_stack import LOG_STREAM_PREFIX
 from tools.data_load import (
     CANCEL_REASON,
+    LOST_TRACK_REASON,
+    MISSING_TASK_POLLS,
     DataLoadError,
     LoadResult,
     DataLoadStackOutputs,
@@ -251,6 +254,41 @@ def test_follow_waits_until_the_task_stops(ecs, logs, capsys):
     assert capsys.readouterr().out.splitlines() == ["loading", "done"]
 
 
+def quiet_follower() -> Mock:
+    follower = Mock()
+    follower.read_new_lines.return_value = []
+    return follower
+
+
+def test_follow_waits_for_a_task_ecs_doesnt_show_yet(ecs):
+    ecs, stubber = ecs
+    not_yet_visible = {
+        "tasks": [],
+        "failures": [{"arn": TASK_ARN, "reason": "MISSING"}],
+    }
+    stubber.add_response("describe_tasks", not_yet_visible)
+    stubber.add_response("describe_tasks", {"tasks": [stopped_task(0)]})
+    sleeps = []
+
+    result = follow_load(ecs, quiet_follower(), STACK, TASK_ARN, sleeps.append)
+
+    assert result.succeeded
+    assert sleeps == [15]
+
+
+def test_follow_gives_up_on_a_task_ecs_never_shows(ecs):
+    ecs, stubber = ecs
+    not_yet_visible = {
+        "tasks": [],
+        "failures": [{"arn": TASK_ARN, "reason": "MISSING"}],
+    }
+    for _ in range(MISSING_TASK_POLLS + 1):
+        stubber.add_response("describe_tasks", not_yet_visible)
+
+    with pytest.raises(DataLoadError, match="still doesn't show"):
+        follow_load(ecs, quiet_follower(), STACK, TASK_ARN, lambda seconds: None)
+
+
 @pytest.mark.parametrize(
     ("task", "exit_code", "succeeded"),
     [
@@ -341,7 +379,31 @@ def test_main_ends_an_aws_error_with_its_message(monkeypatch, ecs, logs):
         main()
 
 
-def test_main_says_the_task_may_still_run_when_following_it_fails(
+def lose_track(*args, **kwargs):
+    raise ClientError(
+        {"Error": {"Code": "ThrottlingException", "Message": "Rate exceeded"}},
+        "DescribeTasks",
+    )
+
+
+def test_main_stops_the_task_when_it_loses_track_of_it(monkeypatch, ecs, logs):
+    from tools.data_load import main
+
+    ecs, stubber = ecs
+    stub_clients(monkeypatch, ecs, logs[0])
+    stubber.add_response("list_tasks", {"taskArns": []})
+    stubber.add_response("run_task", {"tasks": [{"taskArn": TASK_ARN}], "failures": []})
+    stubber.add_response(
+        "stop_task",
+        {},
+        {"cluster": STACK.cluster, "task": TASK_ARN, "reason": LOST_TRACK_REASON},
+    )
+    monkeypatch.setattr("tools.data_load.follow_load", lose_track)
+    with pytest.raises(SystemExit, match="Asked ECS to stop it"):
+        main()
+
+
+def test_main_says_the_task_may_still_run_when_stopping_it_fails(
     monkeypatch, ecs, logs
 ):
     from tools.data_load import main
@@ -350,14 +412,8 @@ def test_main_says_the_task_may_still_run_when_following_it_fails(
     stub_clients(monkeypatch, ecs, logs[0])
     stubber.add_response("list_tasks", {"taskArns": []})
     stubber.add_response("run_task", {"tasks": [{"taskArn": TASK_ARN}], "failures": []})
-
-    def lost(*args, **kwargs):
-        raise ClientError(
-            {"Error": {"Code": "ThrottlingException", "Message": "Rate exceeded"}},
-            "DescribeTasks",
-        )
-
-    monkeypatch.setattr("tools.data_load.follow_load", lost)
+    stubber.add_client_error("stop_task", service_error_code="ThrottlingException")
+    monkeypatch.setattr("tools.data_load.follow_load", lose_track)
     with pytest.raises(SystemExit, match="may still be running"):
         main()
 

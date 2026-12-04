@@ -33,6 +33,11 @@ DEFAULT_REGION = "us-east-1"
 POLL_SECONDS = 15
 STOPPED = "STOPPED"
 CANCEL_REASON = "The GitHub Actions run that started this data load was cancelled"
+LOST_TRACK_REASON = (
+    "The GitHub Actions run that started this data load lost track of it"
+)
+# ECS can take a moment to show a task it just started; give it about a minute.
+MISSING_TASK_POLLS = 4
 # ECS rejects a longer startedBy value.
 STARTED_BY_MAX_LENGTH = 36
 
@@ -176,8 +181,9 @@ class LogFollower:
             self.next_token = token
 
 
-def describe_task(ecs: Any, cluster: str, task_arn: str) -> dict:
-    return ecs.describe_tasks(cluster=cluster, tasks=[task_arn])["tasks"][0]
+def describe_task(ecs: Any, cluster: str, task_arn: str) -> dict | None:
+    tasks = ecs.describe_tasks(cluster=cluster, tasks=[task_arn])["tasks"]
+    return tasks[0] if tasks else None
 
 
 def load_result(task: dict, container: str) -> LoadResult:
@@ -201,11 +207,18 @@ def follow_load(
     poll_seconds: float = POLL_SECONDS,
 ) -> LoadResult:
     """Print the task's log until it stops, then return how it ended"""
+    missing_polls = 0
     while True:
         for line in follower.read_new_lines():
             print(format_log_line(line), flush=True)
         task = describe_task(ecs, stack.cluster, task_arn)
-        if task.get("lastStatus") == STOPPED:
+        if task is None:
+            missing_polls += 1
+            if missing_polls > MISSING_TASK_POLLS:
+                raise DataLoadError(
+                    f"ECS still doesn't show {task_arn} after {missing_polls} checks"
+                )
+        elif task.get("lastStatus") == STOPPED:
             # Lines written just before the stop arrive a few seconds late.
             for line in follower.read_new_lines():
                 print(format_log_line(line), flush=True)
@@ -213,8 +226,27 @@ def follow_load(
         sleep(poll_seconds)
 
 
-def stop_load(ecs: Any, cluster: str, task_arn: str) -> None:
-    ecs.stop_task(cluster=cluster, task=task_arn, reason=CANCEL_REASON)
+def stop_load(
+    ecs: Any, cluster: str, task_arn: str, reason: str = CANCEL_REASON
+) -> None:
+    ecs.stop_task(cluster=cluster, task=task_arn, reason=reason)
+
+
+def stop_after_losing_track(
+    ecs: Any, cluster: str, task_arn: str, error: Exception
+) -> str:
+    """Stop a task the run can no longer follow, so the next run can't overlap it"""
+    try:
+        stop_load(ecs, cluster, task_arn, reason=LOST_TRACK_REASON)
+    except (BotoCoreError, ClientError) as stop_error:
+        return (
+            f"Lost track of {task_arn}, which may still be running: {error}. "
+            f"Stopping it failed too: {stop_error}"
+        )
+    return (
+        f"Lost track of {task_arn}: {error}. Asked ECS to stop it; "
+        "run the data load again once it has stopped."
+    )
 
 
 # TODO(EX-335): add the task's image and digest, since the data image's edge tag moves
@@ -284,9 +316,9 @@ def main() -> None:
         stop_load(ecs, stack.cluster, task_arn)
         logger.warning("Cancelled: asked ECS to stop %s", task_arn)
         sys.exit(130)
-    except (BotoCoreError, ClientError) as error:
+    except (DataLoadError, BotoCoreError, ClientError) as error:
         raise SystemExit(
-            f"Lost track of {task_arn}, which may still be running: {error}"
+            stop_after_losing_track(ecs, stack.cluster, task_arn, error)
         ) from error
 
     lines = summary_lines(target, task_arn, result)
