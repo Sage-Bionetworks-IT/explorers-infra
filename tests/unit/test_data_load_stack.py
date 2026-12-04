@@ -7,6 +7,7 @@ from aws_cdk import aws_ec2 as ec2
 
 from src.data_load_stack import (
     LOG_STREAM_PREFIX,
+    OUTPUT_KEYS,
     TASK_CPU,
     TASK_MEMORY_MIB,
     DataLoadStack,
@@ -137,14 +138,7 @@ def test_synapse_token_comes_from_a_secret_created_by_hand(template):
 
 @pytest.mark.parametrize(
     "output",
-    [
-        "ClusterName",
-        "TaskDefinitionFamily",
-        "SubnetIds",
-        "SecurityGroupId",
-        "LogGroupName",
-        "ContainerName",
-    ],
+    OUTPUT_KEYS,
 )
 def test_outputs_what_the_load_run_needs(template, output):
     template.has_output(output, {})

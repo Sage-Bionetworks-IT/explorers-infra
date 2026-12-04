@@ -10,7 +10,20 @@ from constructs import Construct
 TASK_CPU = 1024
 TASK_MEMORY_MIB = 4096
 LOG_RETENTION = logs.RetentionDays.ONE_YEAR
-LOG_STREAM_PREFIX = "load"
+LOG_STREAM_PREFIX = "data-load"
+OUTPUT_KEYS = (
+    "ClusterName",
+    "TaskDefinitionFamily",
+    "SubnetIds",
+    "SecurityGroupId",
+    "LogGroupName",
+    "ContainerName",
+)
+
+
+def data_load_name(explorer: str, environment: str) -> str:
+    """Names the stack, task family and security group of the data load"""
+    return f"{explorer}-{environment}-data-load"
 
 
 def synapse_token_secret_name(explorer: str, environment: str) -> str:
@@ -39,7 +52,7 @@ class DataLoadStack(cdk.Stack):
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
-        name = f"{explorer}-{environment}-data-load"
+        name = data_load_name(explorer, environment)
 
         self.security_group = ec2.SecurityGroup(
             self,

@@ -5,17 +5,18 @@ import pytest
 from botocore.exceptions import ClientError
 from botocore.stub import Stubber
 
+from src.data_load_stack import LOG_STREAM_PREFIX
 from tools.data_load import (
     CANCEL_REASON,
     DataLoadError,
     LoadResult,
-    LoadStack,
+    DataLoadStackOutputs,
     LogFollower,
     follow_load,
     format_log_line,
     load_result,
     log_stream_name,
-    read_load_stack,
+    read_stack_outputs,
     running_load_tasks,
     start_load,
     stop_load,
@@ -24,7 +25,7 @@ from tools.data_load import (
 
 REGION = "us-east-1"
 TASK_ARN = "arn:aws:ecs:us-east-1:123456789012:task/example-cluster/abc123"
-STACK = LoadStack(
+STACK = DataLoadStackOutputs(
     cluster="example-cluster",
     family="example-dev-data-load",
     subnet_ids=["subnet-1", "subnet-2"],
@@ -40,7 +41,7 @@ OUTPUTS = {
     "LogGroupName": STACK.log_group,
     "ContainerName": STACK.container,
 }
-STREAM = "load/example-data/abc123"
+STREAM = f"{LOG_STREAM_PREFIX}/example-data/abc123"
 
 
 def client(service: str):
@@ -100,7 +101,7 @@ def test_reads_the_stack_outputs():
             },
             {"StackName": "example-dev-data-load"},
         )
-        assert read_load_stack(cloudformation, "example-dev-data-load") == STACK
+        assert read_stack_outputs(cloudformation, "example-dev-data-load") == STACK
 
 
 def test_missing_outputs_stop_with_a_message():
@@ -119,7 +120,7 @@ def test_missing_outputs_stop_with_a_message():
             },
         )
         with pytest.raises(DataLoadError, match="missing the outputs ClusterName"):
-            read_load_stack(cloudformation, "example-dev-data-load")
+            read_stack_outputs(cloudformation, "example-dev-data-load")
 
 
 def test_a_missing_stack_asks_to_deploy_first():
@@ -131,7 +132,7 @@ def test_a_missing_stack_asks_to_deploy_first():
             service_message="Stack with id example-dev-data-load does not exist",
         )
         with pytest.raises(DataLoadError, match="Deploy the environment"):
-            read_load_stack(cloudformation, "example-dev-data-load")
+            read_stack_outputs(cloudformation, "example-dev-data-load")
 
 
 def test_lists_running_loads_of_the_family(ecs):

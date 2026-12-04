@@ -24,6 +24,8 @@ from typing import Any
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
+from src.data_load_stack import LOG_STREAM_PREFIX, OUTPUT_KEYS, data_load_name
+
 logging.basicConfig(level=logging.INFO, format="%(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -33,14 +35,6 @@ STOPPED = "STOPPED"
 CANCEL_REASON = "The GitHub Actions run that started this data load was cancelled"
 # ECS rejects a longer startedBy value.
 STARTED_BY_MAX_LENGTH = 36
-REQUIRED_OUTPUTS = (
-    "ClusterName",
-    "TaskDefinitionFamily",
-    "SubnetIds",
-    "SecurityGroupId",
-    "LogGroupName",
-    "ContainerName",
-)
 
 
 class DataLoadError(RuntimeError):
@@ -48,7 +42,7 @@ class DataLoadError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class LoadStack:
+class DataLoadStackOutputs:
     cluster: str
     family: str
     subnet_ids: list[str]
@@ -68,11 +62,7 @@ class LoadResult:
         return self.exit_code == 0
 
 
-def stack_name(explorer: str, environment: str) -> str:
-    return f"{explorer}-{environment}-data-load"
-
-
-def read_load_stack(cloudformation: Any, name: str) -> LoadStack:
+def read_stack_outputs(cloudformation: Any, name: str) -> DataLoadStackOutputs:
     try:
         stack = cloudformation.describe_stacks(StackName=name)["Stacks"][0]
     except ClientError as error:
@@ -86,13 +76,13 @@ def read_load_stack(cloudformation: Any, name: str) -> LoadStack:
         output["OutputKey"]: output["OutputValue"]
         for output in stack.get("Outputs", [])
     }
-    missing = [key for key in REQUIRED_OUTPUTS if not outputs.get(key)]
+    missing = [key for key in OUTPUT_KEYS if not outputs.get(key)]
     if missing:
         raise DataLoadError(
             f"Stack {name} is missing the outputs {', '.join(missing)}. "
             "Deploy the environment, then run the data load again."
         )
-    return LoadStack(
+    return DataLoadStackOutputs(
         cluster=outputs["ClusterName"],
         family=outputs["TaskDefinitionFamily"],
         subnet_ids=outputs["SubnetIds"].split(","),
@@ -102,13 +92,13 @@ def read_load_stack(cloudformation: Any, name: str) -> LoadStack:
     )
 
 
-def running_load_tasks(ecs: Any, stack: LoadStack) -> list[str]:
+def running_load_tasks(ecs: Any, stack: DataLoadStackOutputs) -> list[str]:
     return ecs.list_tasks(
         cluster=stack.cluster, family=stack.family, desiredStatus="RUNNING"
     )["taskArns"]
 
 
-def start_load(ecs: Any, stack: LoadStack, started_by: str) -> str:
+def start_load(ecs: Any, stack: DataLoadStackOutputs, started_by: str) -> str:
     response = ecs.run_task(
         cluster=stack.cluster,
         taskDefinition=stack.family,
@@ -135,9 +125,9 @@ def start_load(ecs: Any, stack: LoadStack, started_by: str) -> str:
     return response["tasks"][0]["taskArn"]
 
 
-def log_stream_name(stack: LoadStack, task_arn: str) -> str:
+def log_stream_name(stack: DataLoadStackOutputs, task_arn: str) -> str:
     task_id = task_arn.rsplit("/", 1)[-1]
-    return f"load/{stack.container}/{task_id}"
+    return f"{LOG_STREAM_PREFIX}/{stack.container}/{task_id}"
 
 
 def format_log_line(message: str) -> str:
@@ -205,7 +195,7 @@ def load_result(task: dict, container: str) -> LoadResult:
 def follow_load(
     ecs: Any,
     follower: LogFollower,
-    stack: LoadStack,
+    stack: DataLoadStackOutputs,
     task_arn: str,
     sleep: Callable[[float], None] = time.sleep,
     poll_seconds: float = POLL_SECONDS,
@@ -227,6 +217,7 @@ def stop_load(ecs: Any, cluster: str, task_arn: str) -> None:
     ecs.stop_task(cluster=cluster, task=task_arn, reason=CANCEL_REASON)
 
 
+# TODO(EX-335): add the task's image and digest, since the data image's edge tag moves
 def summary_lines(target: str, task_arn: str, result: LoadResult) -> list[str]:
     outcome = "succeeded" if result.succeeded else "failed"
     lines = [f"- **{target}**: data load {outcome}", f"- Task: `{task_arn}`"]
@@ -262,9 +253,9 @@ def main() -> None:
     region = os.getenv("AWS_REGION") or DEFAULT_REGION
     ecs = boto3.client("ecs", region_name=region)
     try:
-        stack = read_load_stack(
+        stack = read_stack_outputs(
             boto3.client("cloudformation", region_name=region),
-            stack_name(args.explorer, args.environment),
+            data_load_name(args.explorer, args.environment),
         )
         running = running_load_tasks(ecs, stack)
         if running:
