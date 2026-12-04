@@ -1,6 +1,7 @@
 """One-off Fargate task that loads a data release into the explorer's DocumentDB."""
 
 import aws_cdk as cdk
+from aws_cdk import aws_docdb as docdb
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_ecs as ecs
 from aws_cdk import aws_logs as logs
@@ -48,7 +49,7 @@ class DataLoadStack(cdk.Stack):
         db_port: int,
         db_user: str,
         db_password_secret: sm.ISecret,
-        db_security_group: ec2.ISecurityGroup,
+        db_cluster: docdb.IDatabaseCluster,
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -62,17 +63,8 @@ class DataLoadStack(cdk.Stack):
             description="Data load task: outbound to Synapse, GHCR and DocumentDB",
             allow_all_outbound=True,
         )
-        # Lives here, not in the DocumentDB stack, so the two stacks don't
-        # depend on each other.
-        ec2.CfnSecurityGroupIngress(
-            self,
-            "DocumentDbIngress",
-            group_id=db_security_group.security_group_id,
-            source_security_group_id=self.security_group.security_group_id,
-            ip_protocol="tcp",
-            from_port=db_port,
-            to_port=db_port,
-            description=f"Allow the {name} task",
+        self.security_group.connections.allow_to_default_port(
+            db_cluster, f"Allow the {name} task to connect to DocumentDB"
         )
 
         synapse_token_secret = sm.Secret.from_secret_name_v2(

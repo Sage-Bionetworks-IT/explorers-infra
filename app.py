@@ -102,7 +102,7 @@ data_load_stack = DataLoadStack(
     db_port=mongodb_port,
     db_user=docdb_master_username,
     db_password_secret=docdb_stack.master_password_secret,
-    db_security_group=docdb_stack.cluster.connections.security_groups[0],
+    db_cluster=docdb_stack.cluster,
 )
 
 # From AWS docs https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-connect-concepts-deploy.html

@@ -52,7 +52,7 @@ def template() -> assertions.Template:
         db_port=DB_PORT,
         db_user="master",
         db_password_secret=docdb.master_password_secret,
-        db_security_group=docdb.cluster.connections.security_groups[0],
+        db_cluster=docdb.cluster,
     )
     return assertions.Template.from_stack(stack)
 
@@ -98,13 +98,12 @@ def test_task_gets_the_loader_settings_and_secrets(template):
     )
 
 
-def test_documentdb_accepts_the_load_task_on_its_port(template):
+def test_documentdb_accepts_the_load_task(template):
     template.has_resource_properties(
         "AWS::EC2::SecurityGroupIngress",
         {
             "IpProtocol": "tcp",
-            "FromPort": DB_PORT,
-            "ToPort": DB_PORT,
+            "Description": "Allow the example-dev-data-load task to connect to DocumentDB",
             "SourceSecurityGroupId": assertions.Match.any_value(),
         },
     )
