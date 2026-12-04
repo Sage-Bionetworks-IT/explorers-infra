@@ -149,7 +149,27 @@ def test_lists_running_loads_of_the_family(ecs):
             "desiredStatus": "RUNNING",
         },
     )
+    stubber.add_response(
+        "list_tasks",
+        {"taskArns": []},
+        {"cluster": STACK.cluster, "family": STACK.family, "desiredStatus": "STOPPED"},
+    )
     assert running_load_tasks(ecs, STACK) == [TASK_ARN]
+
+
+@pytest.mark.parametrize(
+    ("last_status", "counted"), [("DEPROVISIONING", True), ("STOPPED", False)]
+)
+def test_counts_a_stopped_load_until_its_task_has_stopped(ecs, last_status, counted):
+    ecs, stubber = ecs
+    stubber.add_response("list_tasks", {"taskArns": []})
+    stubber.add_response("list_tasks", {"taskArns": [TASK_ARN]})
+    stubber.add_response(
+        "describe_tasks",
+        {"tasks": [{"taskArn": TASK_ARN, "lastStatus": last_status}]},
+        {"cluster": STACK.cluster, "tasks": [TASK_ARN]},
+    )
+    assert running_load_tasks(ecs, STACK) == ([TASK_ARN] if counted else [])
 
 
 def test_starts_the_task_in_the_private_subnets(ecs):
@@ -361,6 +381,7 @@ def test_main_refuses_while_another_load_runs(monkeypatch, ecs, logs):
     ecs, stubber = ecs
     stub_clients(monkeypatch, ecs, logs[0])
     stubber.add_response("list_tasks", {"taskArns": [TASK_ARN]})
+    stubber.add_response("list_tasks", {"taskArns": []})
     with pytest.raises(SystemExit, match="Another data load for example/dev"):
         main()
 
@@ -392,6 +413,7 @@ def test_main_stops_the_task_when_it_loses_track_of_it(monkeypatch, ecs, logs):
     ecs, stubber = ecs
     stub_clients(monkeypatch, ecs, logs[0])
     stubber.add_response("list_tasks", {"taskArns": []})
+    stubber.add_response("list_tasks", {"taskArns": []})
     stubber.add_response("run_task", {"tasks": [{"taskArn": TASK_ARN}], "failures": []})
     stubber.add_response(
         "stop_task",
@@ -411,6 +433,7 @@ def test_main_says_the_task_may_still_run_when_stopping_it_fails(
     ecs, stubber = ecs
     stub_clients(monkeypatch, ecs, logs[0])
     stubber.add_response("list_tasks", {"taskArns": []})
+    stubber.add_response("list_tasks", {"taskArns": []})
     stubber.add_response("run_task", {"tasks": [{"taskArn": TASK_ARN}], "failures": []})
     stubber.add_client_error("stop_task", service_error_code="ThrottlingException")
     monkeypatch.setattr("tools.data_load.follow_load", lose_track)
@@ -427,6 +450,7 @@ def test_main_stops_the_task_when_the_run_is_cancelled(
     output = tmp_path / "github_output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     stub_clients(monkeypatch, ecs, logs[0])
+    stubber.add_response("list_tasks", {"taskArns": []})
     stubber.add_response("list_tasks", {"taskArns": []})
     stubber.add_response("run_task", {"tasks": [{"taskArn": TASK_ARN}], "failures": []})
     stubber.add_response(

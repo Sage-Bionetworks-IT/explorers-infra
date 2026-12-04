@@ -59,12 +59,15 @@ jobs:
         env:
           EXPLORER: ${{ inputs.explorer }}
           ENVIRONMENT: ${{ inputs.environment }}
-      # A cancelled step gets only seconds to clean up, so stop the task here too.
+      # A cancelled step gets only seconds to clean up, so stop the task here too, and wait for it
+      # to stop so the next queued run doesn't start while the loader is still shutting down.
       - name: Stop the data load task
         if: cancelled() && steps.load.outputs.task_arn != ''
+        timeout-minutes: 4
         run: |
           cluster="${TASK_ARN#*:task/}"
           aws ecs stop-task --cluster "${cluster%/*}" --task "$TASK_ARN" \
-            --reason "The GitHub Actions run that started this data load was cancelled"
+            --reason "The GitHub Actions run that started this data load was cancelled" > /dev/null
+          aws ecs wait tasks-stopped --cluster "${cluster%/*}" --tasks "$TASK_ARN"
         env:
           TASK_ARN: ${{ steps.load.outputs.task_arn }}

@@ -98,9 +98,19 @@ def read_stack_outputs(cloudformation: Any, name: str) -> DataLoadStackOutputs:
 
 
 def running_load_tasks(ecs: Any, stack: DataLoadStackOutputs) -> list[str]:
-    return ecs.list_tasks(
+    """Data load tasks that are running, or were asked to stop but haven't yet"""
+    running = ecs.list_tasks(
         cluster=stack.cluster, family=stack.family, desiredStatus="RUNNING"
     )["taskArns"]
+    stopping = ecs.list_tasks(
+        cluster=stack.cluster, family=stack.family, desiredStatus=STOPPED
+    )["taskArns"]
+    if stopping:
+        tasks = ecs.describe_tasks(cluster=stack.cluster, tasks=stopping)["tasks"]
+        running += [
+            task["taskArn"] for task in tasks if task.get("lastStatus") != STOPPED
+        ]
+    return running
 
 
 def start_load(ecs: Any, stack: DataLoadStackOutputs, started_by: str) -> str:
