@@ -33,6 +33,14 @@ def test_qtl_dev_is_the_only_deployable_target():
     assert DEPLOYABLE_TARGETS == ("qtl/dev",)
 
 
+def test_data_load_workflow_offers_every_deployable_target():
+    workflow_path = Path(__file__).parents[2] / ".github/workflows/data-load.yaml"
+    workflow = yaml.safe_load(workflow_path.read_text())
+    # PyYAML reads the bare `on` key as the boolean True.
+    target_input = workflow[True]["workflow_dispatch"]["inputs"]["target"]
+    assert target_input["options"] == list(DEPLOYABLE_TARGETS)
+
+
 def test_config_change_deploys_that_target():
     new = {**VALID_CONFIG, "APP_VERSION": "1.2.0"}
     plans = plan_deploys(
