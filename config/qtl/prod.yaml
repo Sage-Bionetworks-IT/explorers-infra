@@ -23,5 +23,5 @@ AUTO_SCALE_CAPACITY:
 
 # TODO(EX-9): set GTM_CONTAINER_ID to the QTL container ID once it exists
 
-# Image tag of the app, API and apex images to deploy: "edge" or a release such as "1.2.0".
+# Image tag of the app, API, apex and data images: "edge" or a release such as "1.2.0".
 APP_VERSION: edge

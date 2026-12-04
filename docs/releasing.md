@@ -12,7 +12,7 @@ The examples use the xQTL Explorer (`qtl`); for another explorer, replace `qtl` 
 ## How releases work
 
 The app code lives in [sage-monorepo](https://github.com/Sage-Bionetworks/sage-monorepo), which
-publishes the app, API and apex images to
+publishes the app, API, apex and data images to
 [GHCR](https://github.com/orgs/Sage-Bionetworks/packages?tab=packages&q=qtl). This repo deploys
 those images to AWS Fargate. `APP_VERSION` in `config/<explorer>/<env>.yaml` picks which images
 an environment runs:
@@ -91,8 +91,8 @@ Before the first data load into an environment, create its Synapse token secret;
 - The log is in the run and in CloudWatch under `/qtl/dev/data-load`, kept for a year. Checking
   CloudWatch or the ECS task needs console access to the dev account (agora dev,
   `607346494281`).
-- "Another data load for qtl/dev is running" means an earlier load (task family
-  `qtl-dev-data-load`) is still going. Wait for it to finish, then run the load again.
+- "Another data load for qtl/dev is running" means an earlier data load (task family
+  `qtl-dev-data-load`) is still going. Wait for it to finish, then run the data load again.
   Stopping it during its swap can leave a `mixed` release.
 
 ## Staging deployment

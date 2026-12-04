@@ -40,7 +40,7 @@ synthesize or deploy. Its settings come from two files:
 | `TAGS`                | Tags applied to every AWS resource: `CostCenter` in `base.yaml`, `Environment` per environment |
 | `AUTO_SCALE_CAPACITY` | `MIN` and `MAX` number of tasks per ECS service                      |
 | `GTM_CONTAINER_ID`    | Google Tag Manager container ID; empty turns Google Tag Manager off  |
-| `APP_VERSION`         | Image tag to deploy: `edge` or a release candidate such as `4.0.0-rc3` |
+| `APP_VERSION`         | Image tag of the app, API, apex and data images: `edge` or a release candidate such as `4.0.0-rc3` |
 
 Missing or unknown keys and wrong types stop the synth with an error naming the file and key.
 
