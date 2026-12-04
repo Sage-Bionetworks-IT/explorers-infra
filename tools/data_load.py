@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -72,7 +73,15 @@ def stack_name(explorer: str, environment: str) -> str:
 
 
 def read_load_stack(cloudformation: Any, name: str) -> LoadStack:
-    stack = cloudformation.describe_stacks(StackName=name)["Stacks"][0]
+    try:
+        stack = cloudformation.describe_stacks(StackName=name)["Stacks"][0]
+    except ClientError as error:
+        if "does not exist" not in str(error):
+            raise
+        raise DataLoadError(
+            f"Stack {name} doesn't exist. "
+            "Deploy the environment, then run the data load again."
+        ) from error
     outputs = {
         output["OutputKey"]: output["OutputValue"]
         for output in stack.get("Outputs", [])
@@ -266,8 +275,8 @@ def main() -> None:
         task_arn = start_load(
             ecs, stack, started_by=f"github-{os.getenv('GITHUB_RUN_ID', 'manual')}"
         )
-    except DataLoadError as error:
-        raise SystemExit(str(error))
+    except (DataLoadError, BotoCoreError, ClientError) as error:
+        raise SystemExit(str(error)) from error
     write_github_file("GITHUB_OUTPUT", f"task_arn={task_arn}\n")
     logger.info("Started %s", task_arn)
 
@@ -284,6 +293,10 @@ def main() -> None:
         stop_load(ecs, stack.cluster, task_arn)
         logger.warning("Cancelled: asked ECS to stop %s", task_arn)
         sys.exit(130)
+    except (BotoCoreError, ClientError) as error:
+        raise SystemExit(
+            f"Lost track of {task_arn}, which may still be running: {error}"
+        ) from error
 
     lines = summary_lines(target, task_arn, result)
     for line in lines:

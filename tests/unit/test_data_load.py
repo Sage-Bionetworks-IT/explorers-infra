@@ -2,6 +2,7 @@ import json
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from botocore.stub import Stubber
 
 from tools.data_load import (
@@ -118,6 +119,18 @@ def test_missing_outputs_stop_with_a_message():
             },
         )
         with pytest.raises(DataLoadError, match="missing the outputs ClusterName"):
+            read_load_stack(cloudformation, "example-dev-data-load")
+
+
+def test_a_missing_stack_asks_to_deploy_first():
+    cloudformation = client("cloudformation")
+    with Stubber(cloudformation) as stubber:
+        stubber.add_client_error(
+            "describe_stacks",
+            service_error_code="ValidationError",
+            service_message="Stack with id example-dev-data-load does not exist",
+        )
+        with pytest.raises(DataLoadError, match="Deploy the environment"):
             read_load_stack(cloudformation, "example-dev-data-load")
 
 
@@ -310,6 +323,41 @@ def test_main_refuses_while_another_load_runs(monkeypatch, ecs, logs):
     stub_clients(monkeypatch, ecs, logs[0])
     stubber.add_response("list_tasks", {"taskArns": [TASK_ARN]})
     with pytest.raises(SystemExit, match="Another data load for example/dev"):
+        main()
+
+
+def test_main_ends_an_aws_error_with_its_message(monkeypatch, ecs, logs):
+    from tools.data_load import main
+
+    ecs, stubber = ecs
+    stub_clients(monkeypatch, ecs, logs[0])
+    stubber.add_client_error(
+        "list_tasks",
+        service_error_code="AccessDeniedException",
+        service_message="not authorized to perform ecs:ListTasks",
+    )
+    with pytest.raises(SystemExit, match="not authorized to perform ecs:ListTasks"):
+        main()
+
+
+def test_main_says_the_task_may_still_run_when_following_it_fails(
+    monkeypatch, ecs, logs
+):
+    from tools.data_load import main
+
+    ecs, stubber = ecs
+    stub_clients(monkeypatch, ecs, logs[0])
+    stubber.add_response("list_tasks", {"taskArns": []})
+    stubber.add_response("run_task", {"tasks": [{"taskArn": TASK_ARN}], "failures": []})
+
+    def lost(*args, **kwargs):
+        raise ClientError(
+            {"Error": {"Code": "ThrottlingException", "Message": "Rate exceeded"}},
+            "DescribeTasks",
+        )
+
+    monkeypatch.setattr("tools.data_load.follow_load", lost)
+    with pytest.raises(SystemExit, match="may still be running"):
         main()
 
 
