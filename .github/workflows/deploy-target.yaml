@@ -2,6 +2,16 @@
 # the app and/or load the data release, as asked.
 name: deploy-target
 
+# One run per explorer environment at a time, held from the checks through the data load, so
+# no other deploy or data load can start between this run's app deploy and its data load.
+# A rerun of a failed job takes the lock again.
+concurrency:
+  group: ${{ inputs.explorer }}-${{ inputs.environment }}
+  cancel-in-progress: false
+  # Keeps every waiting run. By default a new run cancels the one already waiting,
+  # so a merge deploy and a manual run could drop each other.
+  queue: max
+
 on:
   workflow_call:
     inputs:

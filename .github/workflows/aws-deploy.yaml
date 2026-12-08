@@ -1,14 +1,6 @@
 # reusable template for deployments to AWS accounts
 name: aws-deploy
 
-# Ensures that only one deploy per explorer environment runs at a time.
-concurrency:
-  group: ${{ inputs.explorer }}-${{ inputs.environment }}
-  cancel-in-progress: false
-  # Keeps every waiting run. By default a new run cancels the one already waiting,
-  # so a deploy and a data load in this group could drop each other.
-  queue: max
-
 on:
   workflow_call:
     inputs:

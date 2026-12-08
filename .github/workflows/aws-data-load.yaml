@@ -1,14 +1,6 @@
 # Reusable: run one data load task for an explorer environment and follow it to the end.
 name: aws-data-load
 
-# Shares the deploy's group, so a data load never runs while a deploy changes its task.
-concurrency:
-  group: ${{ inputs.explorer }}-${{ inputs.environment }}
-  cancel-in-progress: false
-  # Keeps every waiting run. By default a new run cancels the one already waiting,
-  # so a deploy and a data load in this group could drop each other.
-  queue: max
-
 on:
   workflow_call:
     inputs:
