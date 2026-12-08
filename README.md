@@ -62,7 +62,9 @@ GITHUB_TOKEN=<token> EXPLORER=qtl ENV=prod uv run cdk synth
    for `CERTIFICATE_ID` (see [AWS setup](./docs/aws-setup.md)) and the OIDC role in
    `AWS_ROLE_ARN`, which Sage IT creates in that AWS account.
 2. Create the `<explorer>-<env>` GitHub environment, limited to the `main` branch.
-3. Add `<explorer>/<env>` to `DEPLOYABLE_TARGETS` in [tools/deploy_plan.py](./tools/deploy_plan.py).
+3. If it's the first environment in its AWS account, create the `explorers-synapse-auth-token`
+   secret (see [Secrets](./docs/aws-setup.md#secrets)).
+4. Add `<explorer>/<env>` to `DEPLOYABLE_TARGETS` in [tools/deploy_plan.py](./tools/deploy_plan.py).
    Until then, neither merges nor the Deploy form deploy it. The merge that adds it doesn't deploy
    it either, because `tools/` isn't CDK code, so run Deploy once afterwards.
 

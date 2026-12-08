@@ -76,8 +76,8 @@ in a new sage-monorepo PR, then run Deploy again with **Load the data release** 
 Stage and prod load the release in their own image tag, once they're deployable
 ([EX-169](https://sagebionetworks.jira.com/browse/EX-169)).
 
-Before the first data load into an environment, create its Synapse token secret; see
-[Secrets](./aws-setup.md#secrets).
+Before the first data load into an environment, make sure its AWS account has the
+`explorers-synapse-auth-token` secret; see [Secrets](./aws-setup.md#secrets).
 
 ### If the data load fails
 

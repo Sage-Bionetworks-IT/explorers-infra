@@ -27,19 +27,20 @@ When naming your secret make sure that the secret does not end in a pattern that
 
 Containers get secrets through `container_secrets` on their `ServiceProps` in [app.py](../app.py).
 `app.py` is shared by every explorer, so a secret added there must exist for every explorer
-environment that deploys. Name it after the environment, e.g. `<explorer>-<env>-<name>`.
-Today there are two: the DocumentDB master password, which CDK creates, and the data load's
-Synapse token, which you create by hand (below).
+environment that deploys. Name it after the environment, e.g. `<explorer>-<env>-<name>`,
+unless every environment in the account shares it. Today there are two: the DocumentDB master
+password, which CDK creates, and the data load's Synapse token, which you create by hand, once per
+AWS account (below).
 
 ![Secrets Manager secret](./secrets-manager-secret.png)
 
 > [!NOTE]
 > Retrieving secrets requires access to the AWS Secrets Manager
 
-Before the first data load into an environment, create a secret named
-`<explorer>-<env>-synapse-auth-token` (e.g. `qtl-dev-synapse-auth-token`) holding the Synapse
-personal access token the data load downloads with, as plain text. The data load task reads it by
-that name; without it, the task fails to start.
+Before the first data load in an AWS account, create a secret named
+`explorers-synapse-auth-token` holding the Synapse personal access token the data load downloads
+with, as plain text. Every explorer environment in the account reads it by that name, because they
+all download with the same Synapse account; without it, the data load task fails to start.
 
 ## DNS
 

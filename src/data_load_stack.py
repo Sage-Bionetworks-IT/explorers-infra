@@ -20,16 +20,12 @@ OUTPUT_KEYS = (
     "LogGroupName",
     "ContainerName",
 )
+SYNAPSE_TOKEN_SECRET_NAME = "explorers-synapse-auth-token"
 
 
 def data_load_name(explorer: str, environment: str) -> str:
     """Names the stack, task family and security group of the data load"""
     return f"{explorer}-{environment}-data-load"
-
-
-def synapse_token_secret_name(explorer: str, environment: str) -> str:
-    """The Secrets Manager secret, created by hand, that holds the Synapse token"""
-    return f"{explorer}-{environment}-synapse-auth-token"
 
 
 class DataLoadStack(cdk.Stack):
@@ -70,7 +66,7 @@ class DataLoadStack(cdk.Stack):
         synapse_token_secret = sm.Secret.from_secret_name_v2(
             self,
             "SynapseAuthToken",
-            synapse_token_secret_name(explorer, environment),
+            SYNAPSE_TOKEN_SECRET_NAME,
         )
 
         log_group = logs.LogGroup(

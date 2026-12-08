@@ -8,10 +8,10 @@ from aws_cdk import aws_ec2 as ec2
 from src.data_load_stack import (
     LOG_STREAM_PREFIX,
     OUTPUT_KEYS,
+    SYNAPSE_TOKEN_SECRET_NAME,
     TASK_CPU,
     TASK_MEMORY_MIB,
     DataLoadStack,
-    synapse_token_secret_name,
 )
 from src.docdb_props import DocdbProps
 from src.docdb_stack import DocdbStack
@@ -132,7 +132,7 @@ def test_synapse_token_comes_from_a_secret_created_by_hand(template):
         for secret in definition["Properties"]["ContainerDefinitions"][0]["Secrets"]
         if secret["Name"] == "SYNAPSE_AUTH_TOKEN"
     )
-    assert synapse_token_secret_name("example", "dev") in json.dumps(token["ValueFrom"])
+    assert SYNAPSE_TOKEN_SECRET_NAME in json.dumps(token["ValueFrom"])
 
 
 @pytest.mark.parametrize(
