@@ -38,7 +38,6 @@ LOST_TRACK_REASON = (
     "Stopped: the GitHub run that started this data load stopped following it"
 )
 RERUN_LABEL = "Re-run failed jobs"
-SUMMARY_HEADING = "### Load data release"
 # ECS can take a moment to show a task it just started; give it about a minute.
 MISSING_TASK_POLLS = 4
 # The loader's last record, and the fields that tell where the release stands after it.
@@ -399,9 +398,7 @@ def main() -> None:
     lines = summary_lines(target, task_arn, result)
     for line in lines:
         logger.info(line)
-    write_github_file(
-        "GITHUB_STEP_SUMMARY", f"{SUMMARY_HEADING}\n\n" + "\n".join(lines) + "\n"
-    )
+    write_github_file("GITHUB_STEP_SUMMARY", "\n".join(lines) + "\n")
     sys.exit(0 if result.succeeded else 1)
 
 

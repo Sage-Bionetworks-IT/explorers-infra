@@ -38,7 +38,7 @@ permissions:
 
 jobs:
   plan:
-    name: ${{ github.event_name == 'workflow_dispatch' && 'Check request' || 'Plan deploys' }}
+    name: Check what to deploy
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -55,7 +55,7 @@ jobs:
           checksum: "6681d691eb7f9c00ac6a3af54252f7ab29ae72f0c8f95bdc7f9d1401c23ea868"
       - name: Install python dependencies
         run: uv sync --frozen --no-group dev
-      - name: Plan deploys
+      - name: Check what to deploy
         id: plan
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then

@@ -16,7 +16,6 @@ from tools.data_load import (
     LOST_TRACK_REASON,
     MISSING_TASK_POLLS,
     RERUN_LABEL,
-    SUMMARY_HEADING,
     DataLoadError,
     LoadResult,
     DataLoadStackOutputs,
@@ -589,9 +588,8 @@ def test_the_workflow_stops_a_cancelled_task_with_the_same_reason():
     assert f'--reason "{CANCEL_REASON}"' in workflow.read_text()
 
 
-def test_the_summary_heading_and_success_line_use_the_form_terms():
+def test_the_summary_success_line_uses_the_form_terms():
     result = LoadResult(exit_code=0, stopped_reason=None, container_reason=None)
     assert summary_lines("example/dev", TASK_ARN, result)[0] == (
         "- **example dev**: data release loaded"
     )
-    assert SUMMARY_HEADING == "### Load data release"

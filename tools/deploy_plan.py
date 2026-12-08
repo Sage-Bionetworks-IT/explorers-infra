@@ -318,7 +318,6 @@ def main() -> None:
     step_summary = os.getenv("GITHUB_STEP_SUMMARY")
     if step_summary:
         with open(step_summary, "a") as summary:
-            summary.write("### Deploy plan\n\n")
             summary.write("\n".join(summary_lines(plans)) + "\n")
 
 
