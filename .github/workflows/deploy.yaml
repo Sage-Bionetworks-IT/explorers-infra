@@ -1,13 +1,35 @@
-name: deploy
+name: Deploy
+
+# Manual runs read "qtl dev: app and data"; merges keep GitHub's commit title.
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+      && format('{0} {1}: {2}', inputs.explorer, inputs.environment,
+           (inputs.app && inputs.data) && 'app and data'
+             || (inputs.app && 'app' || (inputs.data && 'data' || 'nothing selected')))
+      || '' }}
 
 on:
   push:
     branches: ['main']
-  # Manual runs deploy every deployable target, e.g. to pick up new `edge` images.
+  # The Deploy form: one explorer environment, the app and/or its data release.
   workflow_dispatch:
     inputs:
-      load-data:
-        description: Also load data
+      explorer:
+        description: Explorer
+        type: choice
+        required: true
+        options: ['qtl']
+      environment:
+        description: Environment
+        type: choice
+        required: true
+        options: ['dev']
+      app:
+        description: Deploy the app and API
+        type: boolean
+        default: true
+      data:
+        description: Load the data release
         type: boolean
         default: false
 
@@ -16,6 +38,7 @@ permissions:
 
 jobs:
   plan:
+    name: ${{ github.event_name == 'workflow_dispatch' && 'Check request' || 'Plan deploys' }}
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -36,7 +59,8 @@ jobs:
         id: plan
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            uv run python -m tools.deploy_plan --head "$HEAD_SHA" --all
+            uv run python -m tools.deploy_plan --head "$HEAD_SHA" --ref "$REF" \
+              --target "$EXPLORER/$ENVIRONMENT" --app "$APP" --data "$DATA"
           else
             uv run python -m tools.deploy_plan --base "$BASE_SHA" --head "$HEAD_SHA"
           fi
@@ -44,6 +68,11 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
+          REF: ${{ github.ref }}
+          EXPLORER: ${{ inputs.explorer }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          APP: ${{ inputs.app }}
+          DATA: ${{ inputs.data }}
   deploy:
     name: ${{ matrix.target }}
     needs: plan
@@ -60,4 +89,5 @@ jobs:
       explorer: ${{ matrix.explorer }}
       environment: ${{ matrix.environment }}
       aws-role-arn: ${{ matrix.aws_role_arn }}
-      load-data: ${{ inputs.load-data == true }}
+      app: ${{ matrix.app }}
+      data: ${{ matrix.data }}

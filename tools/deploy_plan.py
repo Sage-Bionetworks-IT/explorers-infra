@@ -2,8 +2,8 @@
 
 Usage (in CI):
     python -m tools.deploy_plan --base <sha before the push> --head <sha after it>
-    python -m tools.deploy_plan --head <sha> --all   # manual run: deploy every target
-    python -m tools.deploy_plan --head <sha> --data-load qtl/dev   # manual data load
+    python -m tools.deploy_plan --head <sha> --ref <git ref> --target qtl/dev \
+        --app true --data false   # manual run from the Deploy form
 
 Writes `matrix` (JSON list of targets) and `has_targets` to $GITHUB_OUTPUT and a
 short explanation to $GITHUB_STEP_SUMMARY. Without those variables, prints the
@@ -38,13 +38,25 @@ CDK_CODE_DIRS: tuple[str, ...] = ("src/",)
 NULL_SHA = "0" * 40
 NO_BASE_REASON = "no earlier commit to compare against"
 MANUAL_RUN_REASON = "the workflow was run manually"
-DATA_LOAD_REASON = "data load, run manually"
+MAIN_REF = "refs/heads/main"
+MAIN_ONLY_MESSAGE = (
+    "Can't deploy from this branch. Deploys run from main only, so each environment "
+    "matches reviewed code. Run it again and choose main under 'Use workflow from'."
+)
+NOTHING_SELECTED_MESSAGE = (
+    "Nothing to deploy. Tick 'Deploy the app and API', 'Load the data release', "
+    "or both, then run it again."
+)
 # Config paths as git sees them, relative to the repo root.
 REPO_CONFIG_DIR = Path(CONFIG_DIR_NAME)
 
 
 class GitError(RuntimeError):
     """Raised when a git command the plan needs fails."""
+
+
+class RequestError(ValueError):
+    """Raised when a manual run asks for something the plan can't do."""
 
 
 @dataclass(frozen=True)
@@ -54,7 +66,18 @@ class TargetPlan:
     environment: str
     aws_role_arn: str
     app: bool
+    data: bool
     reason: str
+
+
+def display_target(target: str) -> str:
+    """`qtl/dev` as people read it: `qtl dev`."""
+    return target.replace("/", " ")
+
+
+def not_set_up_message(target: str) -> str:
+    choices = ", ".join(display_target(choice) for choice in DEPLOYABLE_TARGETS)
+    return f"{display_target(target)} isn't set up yet. You can deploy to: {choices}."
 
 
 def target_config_path(target: str) -> str:
@@ -114,6 +137,7 @@ def plan_deploys(
                 environment=environment,
                 aws_role_arn=config.aws_role_arn,
                 app=True,
+                data=False,
                 reason=reason,
             )
         )
@@ -158,13 +182,9 @@ def read_config_at(commit: str, target: str, cwd: Path) -> dict | None:
     return merge_config(base, config, f"{target_config_path(target)} at {commit}")
 
 
-def plan_from_git(
-    base: str | None, head: str, cwd: Path, deploy_all: bool = False
-) -> list[TargetPlan]:
-    compare = not deploy_all and commit_exists(base, cwd)
-    if deploy_all:
-        deploy_all_reason = MANUAL_RUN_REASON
-    elif not compare:
+def plan_from_git(base: str | None, head: str, cwd: Path) -> list[TargetPlan]:
+    compare = commit_exists(base, cwd)
+    if not compare:
         deploy_all_reason = NO_BASE_REASON
         logger.info("No usable base commit (%s); deploying every target.", base)
     else:
@@ -182,12 +202,19 @@ def plan_from_git(
     )
 
 
-def plan_data_load(target: str, head: str, cwd: Path) -> list[TargetPlan]:
-    """The one target a manual data load runs against, without an app deploy"""
+def plan_manual_run(
+    target: str, head: str, cwd: Path, ref: str, app: bool, data: bool
+) -> list[TargetPlan]:
+    """The one target a Deploy form run asks for, with what to do there"""
+    problems = []
+    if ref != MAIN_REF:
+        problems.append(MAIN_ONLY_MESSAGE)
+    if not (app or data):
+        problems.append(NOTHING_SELECTED_MESSAGE)
     if target not in DEPLOYABLE_TARGETS:
-        raise ConfigError(
-            f"{target} isn't deployable. Choose one of {', '.join(DEPLOYABLE_TARGETS)}."
-        )
+        problems.append(not_set_up_message(target))
+    if problems:
+        raise RequestError(" ".join(problems))
     config = read_config_at(head, target, cwd)
     if config is None:
         raise ConfigError(f"{target_config_path(target)} doesn't exist at {head}.")
@@ -199,8 +226,9 @@ def plan_data_load(target: str, head: str, cwd: Path) -> list[TargetPlan]:
             explorer=explorer,
             environment=environment,
             aws_role_arn=parsed.aws_role_arn,
-            app=False,
-            reason=DATA_LOAD_REASON,
+            app=app,
+            data=data,
+            reason=MANUAL_RUN_REASON,
         )
     ]
 
@@ -208,33 +236,49 @@ def plan_data_load(target: str, head: str, cwd: Path) -> list[TargetPlan]:
 def summary_lines(plans: list[TargetPlan]) -> list[str]:
     if not plans:
         return ["Nothing to deploy: no deployable target's config or CDK code changed."]
-    return [
-        (
-            f"- **{plan.target}**: app deploy, because {plan.reason}"
-            if plan.app
-            else f"- **{plan.target}**: {plan.reason}"
+    lines = []
+    for plan in plans:
+        actions = [
+            name
+            for name, wanted in (("app deploy", plan.app), ("data load", plan.data))
+            if wanted
+        ]
+        lines.append(
+            f"- **{plan.target}**: {' and '.join(actions)}, because {plan.reason}"
         )
-        for plan in plans
-    ]
+    return lines
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", help="commit before the push")
     parser.add_argument("--head", required=True, help="commit after the push")
+    parser.add_argument("--target", help="manual run: the explorer/environment chosen")
+    parser.add_argument("--ref", help="manual run: the git ref the run started from")
     parser.add_argument(
-        "--all", action="store_true", help="deploy every deployable target"
+        "--app", choices=("true", "false"), help="manual run: deploy the app"
     )
     parser.add_argument(
-        "--data-load", metavar="TARGET", help="plan a data load for one target"
+        "--data", choices=("true", "false"), help="manual run: load data"
     )
     args = parser.parse_args()
 
     try:
-        if args.data_load:
-            plans = plan_data_load(args.data_load, args.head, Path.cwd())
+        if args.target:
+            plans = plan_manual_run(
+                args.target,
+                args.head,
+                Path.cwd(),
+                ref=args.ref,
+                app=args.app == "true",
+                data=args.data == "true",
+            )
         else:
-            plans = plan_from_git(args.base, args.head, Path.cwd(), deploy_all=args.all)
+            plans = plan_from_git(args.base, args.head, Path.cwd())
+    except RequestError as error:
+        # Shown on the run's page, so the person who clicked sees why nothing ran.
+        print(f"::error title=Can't deploy::{error}")
+        raise SystemExit(str(error))
     except (ConfigError, GitError) as error:
         raise SystemExit(str(error))
     matrix = json.dumps([asdict(plan) for plan in plans])

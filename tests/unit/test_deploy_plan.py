@@ -7,16 +7,21 @@ import yaml
 from src.config_loader import ConfigError
 from tests.unit.example_config import VALID_CONFIG
 from tools.deploy_plan import (
-    DATA_LOAD_REASON,
     DEPLOYABLE_TARGETS,
+    MAIN_ONLY_MESSAGE,
+    MAIN_REF,
     MANUAL_RUN_REASON,
     NO_BASE_REASON,
+    NOTHING_SELECTED_MESSAGE,
     NULL_SHA,
     GitError,
+    RequestError,
     changed_files_between,
+    display_target,
+    not_set_up_message,
     plan_deploys,
-    plan_data_load,
     plan_from_git,
+    plan_manual_run,
     summary_lines,
     target_base_config_path,
     target_config_path,
@@ -33,12 +38,23 @@ def test_qtl_dev_is_the_only_deployable_target():
     assert DEPLOYABLE_TARGETS == ("qtl/dev",)
 
 
-def test_data_load_workflow_offers_every_deployable_target():
-    workflow_path = Path(__file__).parents[2] / ".github/workflows/data-load.yaml"
+def test_deploy_form_offers_the_deployable_explorers_and_environments():
+    workflow_path = Path(__file__).parents[2] / ".github/workflows/deploy.yaml"
     workflow = yaml.safe_load(workflow_path.read_text())
     # PyYAML reads the bare `on` key as the boolean True.
-    target_input = workflow[True]["workflow_dispatch"]["inputs"]["target"]
-    assert target_input["options"] == list(DEPLOYABLE_TARGETS)
+    inputs = workflow[True]["workflow_dispatch"]["inputs"]
+    explorers, environments = zip(*(target.split("/") for target in DEPLOYABLE_TARGETS))
+    assert inputs["explorer"]["options"] == list(dict.fromkeys(explorers))
+    assert inputs["environment"]["options"] == list(dict.fromkeys(environments))
+
+
+def test_the_error_message_quotes_the_form_labels():
+    workflow_path = Path(__file__).parents[2] / ".github/workflows/deploy.yaml"
+    inputs = yaml.safe_load(workflow_path.read_text())[True]["workflow_dispatch"][
+        "inputs"
+    ]
+    assert f"'{inputs['app']['description']}'" in NOTHING_SELECTED_MESSAGE
+    assert f"'{inputs['data']['description']}'" in NOTHING_SELECTED_MESSAGE
 
 
 def test_config_change_deploys_that_target():
@@ -176,17 +192,6 @@ def test_missing_or_malformed_role_arn_stops_the_plan(role_arn):
         plan_deploys(["app.py"], configs(config), configs(config))
 
 
-def test_manual_run_deploys_every_target_even_when_nothing_changed(repo):
-    base = commit_config(repo, VALID_CONFIG, "base")
-    (repo / "README.md").write_text("docs")
-    git(repo, "add", ".")
-    git(repo, "commit", "-q", "-m", "docs")
-    head = git(repo, "rev-parse", "HEAD")
-    plans = plan_from_git(base, head, repo, deploy_all=True)
-    assert [plan.target for plan in plans] == [TARGET]
-    assert plans[0].reason == MANUAL_RUN_REASON
-
-
 def test_an_invalid_head_config_stops_the_plan():
     config = {**VALID_CONFIG, "VPC_CIDR": "10.252.173.5/24"}
     with pytest.raises(ConfigError, match="VPC_CIDR"):
@@ -216,16 +221,60 @@ def test_malformed_yaml_at_a_commit_names_the_file(repo):
         plan_from_git(head, git(repo, "rev-parse", "HEAD"), repo)
 
 
-def test_data_load_plans_only_the_chosen_target_without_an_app_deploy(repo):
+@pytest.mark.parametrize("app,data", [(True, False), (True, True), (False, True)])
+def test_manual_run_plans_only_the_chosen_target_and_steps(repo, app, data):
     head = commit_config(repo, VALID_CONFIG, "config")
-    plans = plan_data_load(TARGET, head, repo)
-    assert [plan.target for plan in plans] == [TARGET]
-    assert plans[0].app is False
+    plans = plan_manual_run(TARGET, head, repo, ref=MAIN_REF, app=app, data=data)
+    assert [(plan.target, plan.app, plan.data) for plan in plans] == [
+        (TARGET, app, data)
+    ]
     assert plans[0].aws_role_arn == VALID_CONFIG["AWS_ROLE_ARN"]
-    assert summary_lines(plans) == [f"- **{TARGET}**: {DATA_LOAD_REASON}"]
+    assert plans[0].reason == MANUAL_RUN_REASON
 
 
-def test_data_load_refuses_a_target_that_isnt_deployable(repo):
+def test_summary_names_each_step_of_a_manual_run(repo):
     head = commit_config(repo, VALID_CONFIG, "config")
-    with pytest.raises(ConfigError, match="qtl/prod isn't deployable"):
-        plan_data_load("qtl/prod", head, repo)
+    plans = plan_manual_run(TARGET, head, repo, ref=MAIN_REF, app=True, data=True)
+    assert summary_lines(plans) == [
+        f"- **{TARGET}**: app deploy and data load, because {MANUAL_RUN_REASON}"
+    ]
+
+
+@pytest.mark.parametrize(
+    "target,ref,app,data,message",
+    [
+        (TARGET, "refs/heads/feature", True, False, MAIN_ONLY_MESSAGE),
+        (TARGET, MAIN_REF, False, False, NOTHING_SELECTED_MESSAGE),
+        ("qtl/prod", MAIN_REF, True, False, not_set_up_message("qtl/prod")),
+    ],
+)
+def test_manual_run_refuses_what_it_cant_do(repo, target, ref, app, data, message):
+    head = commit_config(repo, VALID_CONFIG, "config")
+    with pytest.raises(RequestError) as error:
+        plan_manual_run(target, head, repo, ref=ref, app=app, data=data)
+    assert str(error.value) == message
+
+
+def test_manual_run_reports_every_problem_at_once(repo):
+    head = commit_config(repo, VALID_CONFIG, "config")
+    with pytest.raises(RequestError) as error:
+        plan_manual_run(
+            "qtl/prod", head, repo, ref="refs/heads/x", app=False, data=False
+        )
+    assert str(error.value) == " ".join(
+        [MAIN_ONLY_MESSAGE, NOTHING_SELECTED_MESSAGE, not_set_up_message("qtl/prod")]
+    )
+
+
+def test_not_set_up_names_the_targets_people_can_choose():
+    assert not_set_up_message("qtl/prod") == (
+        "qtl prod isn't set up yet. You can deploy to: "
+        + ", ".join(display_target(target) for target in DEPLOYABLE_TARGETS)
+        + "."
+    )
+
+
+def test_manual_run_needs_the_targets_config(repo):
+    head = commit_config(repo, {}, "no target config", "README.yaml")
+    with pytest.raises(ConfigError, match="doesn't exist"):
+        plan_manual_run(TARGET, head, repo, ref=MAIN_REF, app=True, data=False)

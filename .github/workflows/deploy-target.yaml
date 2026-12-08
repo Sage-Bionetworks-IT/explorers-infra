@@ -1,5 +1,5 @@
-# Deploy one explorer environment: run the repo's checks (audit, unit tests, synth), deploy the app,
-# then load the data release if asked to.
+# Deploy one explorer environment: run the repo's checks (audit, unit tests, synth), then deploy
+# the app and/or load the data release, as asked.
 name: deploy-target
 
 on:
@@ -14,7 +14,10 @@ on:
       aws-role-arn:
         required: true
         type: string
-      load-data:
+      app:
+        type: boolean
+        default: true
+      data:
         type: boolean
         default: false
 
@@ -29,6 +32,7 @@ jobs:
       environment: ${{ inputs.environment }}
   aws-deploy:
     needs: test
+    if: inputs.app
     permissions:
       contents: read
       id-token: write
@@ -38,8 +42,11 @@ jobs:
       environment: ${{ inputs.environment }}
       role-to-assume: ${{ inputs.aws-role-arn }}
   data-load:
-    needs: aws-deploy
-    if: inputs.load-data
+    needs: [test, aws-deploy]
+    # Runs after the app deploy, or straight after the checks when only data was asked for.
+    if: >-
+      !cancelled() && inputs.data && needs.test.result == 'success'
+      && contains(fromJSON('["success", "skipped"]'), needs.aws-deploy.result)
     permissions:
       contents: read
       id-token: write
