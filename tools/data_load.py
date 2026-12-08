@@ -283,21 +283,27 @@ def follow_load(
 ) -> LoadResult:
     """Print the task's log until it stops, then return how it ended"""
     missing_polls = 0
+    seen = False
     last_record = None
     while True:
         last_record = print_new_lines(follower) or last_record
         task = describe_task(ecs, stack.cluster, task_arn)
         if task is None:
-            missing_polls += 1
-            if missing_polls > MISSING_TASK_POLLS:
-                raise DataLoadError(
-                    f"ECS still doesn't show the task after {missing_polls} checks"
-                )
+            # Once ECS has shown the task, a miss can't mean it never started, and
+            # stopping it could cut off the swap.
+            if not seen:
+                missing_polls += 1
+                if missing_polls > MISSING_TASK_POLLS:
+                    raise DataLoadError(
+                        f"ECS still doesn't show the task after {missing_polls} checks"
+                    )
         elif task.get("lastStatus") == STOPPED:
             if last_record is None:
                 last_record = print_final_lines(follower, sleep)
             live_release = last_record.get("live_release") if last_record else None
             return load_result(task, stack.container, live_release)
+        else:
+            seen = True
         sleep(poll_seconds)
 
 

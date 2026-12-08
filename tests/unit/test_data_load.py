@@ -424,6 +424,28 @@ def test_follow_gives_up_on_a_task_ecs_never_shows(ecs):
         follow_load(ecs, quiet_follower(), STACK, TASK_ARN, lambda seconds: None)
 
 
+def test_follow_keeps_following_a_task_ecs_has_shown(ecs):
+    ecs, stubber = ecs
+    not_visible = {
+        "tasks": [],
+        "failures": [{"arn": TASK_ARN, "reason": "MISSING"}],
+    }
+    running = {"taskArn": TASK_ARN, "lastStatus": "RUNNING", "containers": []}
+    for _ in range(MISSING_TASK_POLLS):
+        stubber.add_response("describe_tasks", not_visible)
+    stubber.add_response("describe_tasks", {"tasks": [running]})
+    for _ in range(MISSING_TASK_POLLS + 1):
+        stubber.add_response("describe_tasks", not_visible)
+    stubber.add_response("describe_tasks", {"tasks": [stopped_task(0)]})
+    follower = Mock()
+    follower.read_new_lines.return_value = [RUN_COMPLETED]
+
+    result = follow_load(ecs, follower, STACK, TASK_ARN, lambda seconds: None)
+
+    assert result.succeeded
+    stubber.assert_no_pending_responses()
+
+
 @pytest.mark.parametrize(
     ("task", "exit_code", "succeeded"),
     [
