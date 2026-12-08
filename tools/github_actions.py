@@ -1,6 +1,6 @@
 """Workflow commands that put messages on a GitHub Actions run's page."""
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from uuid import uuid4
 
@@ -15,7 +15,7 @@ def error_annotation(title: str, message: str) -> str:
 
 
 @contextmanager
-def workflow_commands_paused() -> Iterator[None]:
+def workflow_commands_paused() -> Generator[None]:
     """Print another program's output inside, so none of its lines runs as a workflow command"""
     token = uuid4().hex
     print(f"::stop-commands::{token}", flush=True)
