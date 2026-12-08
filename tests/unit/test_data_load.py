@@ -17,11 +17,15 @@ from tools.data_load import (
     MISSING_TASK_POLLS,
     DIDNT_START_TITLE,
     FAILED_TITLE,
+    LOST_TRACK_TITLE,
+    MIXED_RELEASE,
+    PREVIOUS_RELEASE,
     RERUN_LABEL,
     DataLoadError,
     LoadResult,
     DataLoadStackOutputs,
     LogFollower,
+    failure_message,
     follow_load,
     format_log_line,
     load_result,
@@ -615,12 +619,12 @@ def test_main_leaves_the_task_running_after_an_aws_error_while_following(
     stubber.add_response("list_tasks", {"taskArns": []})
     stubber.add_response("run_task", {"tasks": [{"taskArn": TASK_ARN}], "failures": []})
     monkeypatch.setattr("tools.data_load.follow_load", aws_error_while_following)
-    with pytest.raises(SystemExit, match="It was left running") as exit_info:
+    with pytest.raises(SystemExit, match="was left running") as exit_info:
         main()
     # The stubber would fail on any stop_task call, so none was made.
     stubber.assert_no_pending_responses()
     assert STACK.log_group in str(exit_info.value)
-    assert f"::error title={FAILED_TITLE}::" in capsys.readouterr().out
+    assert f"::error title={LOST_TRACK_TITLE}::" in capsys.readouterr().out
 
 
 def test_main_shows_why_a_data_load_didnt_start(monkeypatch, ecs, logs, capsys):
@@ -645,15 +649,61 @@ def test_main_shows_a_failed_load_on_the_run_page(monkeypatch, ecs, logs, capsys
     stubber.add_response("list_tasks", {"taskArns": []})
     stubber.add_response("list_tasks", {"taskArns": []})
     stubber.add_response("run_task", {"tasks": [{"taskArn": TASK_ARN}], "failures": []})
-    failed = LoadResult(exit_code=1, stopped_reason=None, container_reason=None)
+    failed = LoadResult(
+        exit_code=1,
+        stopped_reason=None,
+        container_reason=None,
+        live_release=PREVIOUS_RELEASE,
+    )
     monkeypatch.setattr("tools.data_load.follow_load", lambda *args, **kwargs: failed)
     with pytest.raises(SystemExit) as exit_info:
         main()
     assert exit_info.value.code == 1
     assert (
-        f"::error title={FAILED_TITLE}::The data load into example dev failed "
-        "(loader exit code 1)"
+        f"::error title={FAILED_TITLE}::The data load into example dev failed. "
+        "The site still shows the previous data release"
     ) in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("live_release", "says"),
+    [
+        (
+            PREVIOUS_RELEASE,
+            "still shows the previous data release, unchanged. Check the log for "
+            f"why, then choose '{RERUN_LABEL}'.",
+        ),
+        (
+            MIXED_RELEASE,
+            "the site shows a mix of old and new data. Run the data load again soon.",
+        ),
+        (None, "failed before it reported where the data stands. Check the site"),
+    ],
+)
+def test_a_failed_load_says_what_the_site_shows(live_release, says):
+    result = LoadResult(
+        exit_code=1,
+        stopped_reason="Essential container in task exited",
+        container_reason=None,
+        live_release=live_release,
+    )
+    message = failure_message("example/dev", result)
+    assert says in message
+    assert message.endswith("(Loader exit code 1; Essential container in task exited.)")
+
+
+def test_follow_keeps_the_last_records_live_release(ecs):
+    ecs, stubber = ecs
+    stubber.add_response("describe_tasks", {"tasks": [stopped_task(1)]})
+    last_record = json.dumps(
+        {"level": "ERROR", "event": "run_completed", "live_release": MIXED_RELEASE}
+    )
+    follower = Mock()
+    follower.read_new_lines.side_effect = [[last_record]]
+
+    result = follow_load(ecs, follower, STACK, TASK_ARN, lambda seconds: None)
+
+    assert result.live_release == MIXED_RELEASE
 
 
 def test_main_follows_the_log_with_workflow_commands_paused(

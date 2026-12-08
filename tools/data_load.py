@@ -41,6 +41,10 @@ LOST_TRACK_REASON = (
 RERUN_LABEL = "Re-run failed jobs"
 DIDNT_START_TITLE = "Data load didn't start"
 FAILED_TITLE = "Data load failed"
+LOST_TRACK_TITLE = "Lost track of the data load"
+# The loader's live_release values for a failed data load.
+PREVIOUS_RELEASE = "previous"
+MIXED_RELEASE = "mixed"
 # ECS can take a moment to show a task it just started; give it about a minute.
 MISSING_TASK_POLLS = 4
 # The loader's last record, and the fields that tell where the release stands after it.
@@ -83,6 +87,7 @@ class LoadResult:
     exit_code: int | None
     stopped_reason: str
     container_reason: str | None
+    live_release: str | None = None
 
     @property
     def succeeded(self) -> bool:
@@ -184,11 +189,6 @@ def parse_record(message: str) -> dict | None:
     return record if isinstance(record, dict) else None
 
 
-def is_run_completed(message: str) -> bool:
-    record = parse_record(message)
-    return record is not None and record.get("event") == RUN_COMPLETED_EVENT
-
-
 def format_detail(key: str, value: object) -> str:
     text = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
     return f"{key}={text}".replace("\n", "\n    ")
@@ -255,7 +255,9 @@ def describe_task(ecs: Any, cluster: str, task_arn: str) -> dict | None:
     return tasks[0] if tasks else None
 
 
-def load_result(task: dict, container: str) -> LoadResult:
+def load_result(
+    task: dict, container: str, live_release: str | None = None
+) -> LoadResult:
     details = next(
         (item for item in task.get("containers", []) if item["name"] == container),
         {},
@@ -264,6 +266,7 @@ def load_result(task: dict, container: str) -> LoadResult:
         exit_code=details.get("exitCode"),
         stopped_reason=task.get("stoppedReason", ""),
         container_reason=details.get("reason"),
+        live_release=live_release,
     )
 
 
@@ -277,9 +280,9 @@ def follow_load(
 ) -> LoadResult:
     """Print the task's log until it stops, then return how it ended"""
     missing_polls = 0
-    saw_last_record = False
+    last_record = None
     while True:
-        saw_last_record = print_new_lines(follower) or saw_last_record
+        last_record = print_new_lines(follower) or last_record
         task = describe_task(ecs, stack.cluster, task_arn)
         if task is None:
             missing_polls += 1
@@ -288,27 +291,34 @@ def follow_load(
                     f"ECS still doesn't show the task after {missing_polls} checks"
                 )
         elif task.get("lastStatus") == STOPPED:
-            if not saw_last_record:
-                print_final_lines(follower, sleep)
-            return load_result(task, stack.container)
+            if last_record is None:
+                last_record = print_final_lines(follower, sleep)
+            live_release = last_record.get("live_release") if last_record else None
+            return load_result(task, stack.container, live_release)
         sleep(poll_seconds)
 
 
-def print_new_lines(follower: LogFollower) -> bool:
-    """Print the lines that arrived since the last read; True if the loader's last record was one"""
-    lines = follower.read_new_lines()
-    for line in lines:
+def print_new_lines(follower: LogFollower) -> dict | None:
+    """Print the lines that arrived since the last read; return the loader's last record if it came"""
+    last_record = None
+    for line in follower.read_new_lines():
         print(format_log_line(line), flush=True)
-    return any(is_run_completed(line) for line in lines)
+        record = parse_record(line)
+        if record is not None and record.get("event") == RUN_COMPLETED_EVENT:
+            last_record = record
+    return last_record
 
 
-def print_final_lines(follower: LogFollower, sleep: Callable[[float], None]) -> None:
+def print_final_lines(
+    follower: LogFollower, sleep: Callable[[float], None]
+) -> dict | None:
     """Keep reading after the task stops until the loader's last record arrives, or give up"""
     for attempt in range(FINAL_LOG_POLLS):
         if attempt:
             sleep(FINAL_LOG_POLL_SECONDS)
-        if print_new_lines(follower):
-            return
+        if last_record := print_new_lines(follower):
+            return last_record
+    return None
 
 
 def stop_load(
@@ -340,10 +350,11 @@ def left_running_message(
     task_arn: str, error: Exception, stack: DataLoadStackOutputs
 ) -> str:
     return (
-        f"Stopped following the data load (task {task_id(task_arn)}: {error}). It "
-        "was left running, because stopping it during its swap could leave a mixed "
-        f"release. Its log is in CloudWatch under {stack.log_group}. A new data load "
-        f"won't start until it finishes; if it failed, choose '{RERUN_LABEL}'."
+        f"This run lost contact with the data load (task {task_id(task_arn)}: "
+        f"{error}), so it can't tell how it ends. The data load was left running, "
+        "because stopping it partway could leave the site with mixed data. Its log "
+        f"is in CloudWatch under {stack.log_group}. A new data load can't start "
+        f"until this one finishes; if it failed, choose '{RERUN_LABEL}'."
     )
 
 
@@ -358,10 +369,25 @@ def failure_message(target: str, result: LoadResult) -> str:
     reasons += [
         reason for reason in (result.stopped_reason, result.container_reason) if reason
     ]
-    return (
-        f"The data load into {display_target(target)} failed ({'; '.join(reasons)}). "
-        "The log's last line says what the site serves now (live_release)."
-    )
+    details = "; ".join(reasons)
+    details = details[0].upper() + details[1:]
+    load = f"The data load into {display_target(target)}"
+    if result.live_release == PREVIOUS_RELEASE:
+        outcome = (
+            f"{load} failed. The site still shows the previous data release, "
+            f"unchanged. Check the log for why, then choose '{RERUN_LABEL}'."
+        )
+    elif result.live_release == MIXED_RELEASE:
+        outcome = (
+            f"{load} failed partway through switching to the new release, so the "
+            "site shows a mix of old and new data. Run the data load again soon."
+        )
+    else:
+        outcome = (
+            f"{load} failed before it reported where the data stands. Check the "
+            "site before you run it again."
+        )
+    return f"{outcome} ({details}.)"
 
 
 # TODO(EX-335): add the task's image and digest, since the data image's edge tag moves
@@ -410,8 +436,8 @@ def main() -> None:
             logger.info("Running data load tasks: %s", ", ".join(running))
             raise DataLoadError(
                 f"Another data load for {display_target(target)} is still running "
-                f"(task {', '.join(task_id(arn) for arn in running)}). Wait for it to "
-                "finish, then run this again. The current data wasn't changed."
+                f"(task {', '.join(task_id(arn) for arn in running)}). The site's "
+                "data wasn't changed. Run this again once that one finishes."
             )
         task_arn = start_load(
             ecs, stack, started_by=f"github-{os.getenv('GITHUB_RUN_ID', 'manual')}"
@@ -445,7 +471,7 @@ def main() -> None:
         raise SystemExit(message) from error
     except (BotoCoreError, ClientError) as error:
         message = left_running_message(task_arn, error, stack)
-        print(error_annotation(FAILED_TITLE, message))
+        print(error_annotation(LOST_TRACK_TITLE, message))
         raise SystemExit(message) from error
 
     lines = summary_lines(target, task_arn, result)
