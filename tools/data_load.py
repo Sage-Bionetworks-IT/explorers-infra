@@ -449,6 +449,8 @@ def main() -> None:
     except (DataLoadError, BotoCoreError, ClientError) as error:
         print(error_annotation(DIDNT_START_TITLE, str(error)))
         raise SystemExit(str(error)) from error
+    # A cancel before this line can't stop the task, but the next data load still won't start
+    # while it runs.
     write_github_file("GITHUB_OUTPUT", f"task_arn={task_arn}\n")
     logger.info("Started %s", task_arn)
 

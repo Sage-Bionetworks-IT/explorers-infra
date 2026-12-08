@@ -33,7 +33,7 @@ synthesize or deploy. Its settings come from two files:
 
 | Key                   | Meaning                                                              |
 | --------------------- | -------------------------------------------------------------------- |
-| `AWS_ROLE_ARN`        | OIDC role the deploy workflow assumes in the environment's account   |
+| `AWS_ROLE_ARN`        | OIDC role the deploy workflow assumes in the environment's account. Before changing it, make sure no Deploy run for that environment is waiting |
 | `VPC_CIDR`            | CIDR block of the environment's VPC                                  |
 | `FQDN`                | Domain the app is served at                                          |
 | `CERTIFICATE_ID`      | ID of the ACM certificate for `FQDN`                                 |
@@ -64,8 +64,10 @@ GITHUB_TOKEN=<token> EXPLORER=qtl ENV=prod uv run cdk synth
 2. Create the `<explorer>-<env>` GitHub environment, limited to the `main` branch.
 3. If it's the first environment in its AWS account, create the `explorers-synapse-auth-token`
    secret (see [Secrets](./docs/aws-setup.md#secrets)).
-4. Add `<explorer>/<env>` to `DEPLOYABLE_TARGETS` in [tools/deploy_plan.py](./tools/deploy_plan.py).
-   Until then, neither merges nor the Deploy form deploy it. The merge that adds it doesn't deploy
+4. Add `<explorer>/<env>` to `DEPLOYABLE_TARGETS` in [tools/deploy_plan.py](./tools/deploy_plan.py),
+   and `<explorer>` and `<env>` to the Explorer and Environment options in
+   [deploy.yaml](./.github/workflows/deploy.yaml); a unit test checks they match. Until then,
+   neither merges nor the Deploy form deploy it. The merge that adds it doesn't deploy
    it either, because `tools/` isn't CDK code, so run Deploy once afterwards.
 
 # How deploys work

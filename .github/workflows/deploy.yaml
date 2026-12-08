@@ -14,6 +14,7 @@ on:
   # The Deploy form: one explorer environment, the app and/or its data release.
   workflow_dispatch:
     inputs:
+      # Kept in step with DEPLOYABLE_TARGETS; test_deploy_plan checks they match.
       explorer:
         description: Explorer
         type: choice
