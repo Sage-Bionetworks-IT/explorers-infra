@@ -26,9 +26,12 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from src.data_load_stack import LOG_STREAM_PREFIX, OUTPUT_KEYS, data_load_name
 from tools.deploy_plan import APP_LABEL, display_target
-from tools.github_actions import error_annotation, workflow_commands_paused
+from tools.github_actions import (
+    error_annotation,
+    log_to_run_page,
+    workflow_commands_paused,
+)
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
 DEFAULT_REGION = "us-east-1"
@@ -417,6 +420,7 @@ def raise_keyboard_interrupt(signum: int, frame: Any) -> None:
 
 
 def main() -> None:
+    log_to_run_page()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--explorer", required=True)
     parser.add_argument("--environment", required=True)

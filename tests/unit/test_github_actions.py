@@ -1,6 +1,14 @@
+import logging
+import sys
+
 import pytest
 
-from tools.github_actions import error_annotation, escape_data, workflow_commands_paused
+from tools.github_actions import (
+    error_annotation,
+    escape_data,
+    log_to_run_page,
+    workflow_commands_paused,
+)
 
 
 def test_a_multi_line_message_stays_one_command():
@@ -26,3 +34,11 @@ def test_each_pause_uses_a_new_token(capsys):
             pass
     first, _, second, _ = capsys.readouterr().out.splitlines()
     assert first != second
+
+
+def test_logs_go_to_stdout_with_the_printed_lines(monkeypatch):
+    monkeypatch.setattr(logging.root, "handlers", [])
+    monkeypatch.setattr(logging.root, "level", logging.root.level)
+    log_to_run_page()
+    [handler] = logging.root.handlers
+    assert handler.stream is sys.stdout

@@ -28,9 +28,8 @@ from src.config_loader import (
     merge_config,
     parse_config,
 )
-from tools.github_actions import error_annotation
+from tools.github_actions import error_annotation, log_to_run_page
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
 DEPLOYABLE_TARGETS: tuple[str, ...] = ("qtl/dev",)
@@ -274,6 +273,7 @@ def summary_lines(plans: list[TargetPlan]) -> list[str]:
 
 
 def main() -> None:
+    log_to_run_page()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", help="commit before the push")
     parser.add_argument("--head", required=True, help="commit after the push")

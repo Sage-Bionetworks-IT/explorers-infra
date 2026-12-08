@@ -1,8 +1,17 @@
-"""Workflow commands that put messages on a GitHub Actions run's page."""
+"""Workflow commands and logging for a GitHub Actions run's page."""
 
+import logging
+import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from uuid import uuid4
+
+LOG_FORMAT = "%(levelname)s - %(message)s"
+
+
+def log_to_run_page() -> None:
+    """Log to stdout, so log lines stay in order with the printed ones on the run page"""
+    logging.basicConfig(level=logging.INFO, format=LOG_FORMAT, stream=sys.stdout)
 
 
 def escape_data(text: str) -> str:
