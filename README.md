@@ -63,29 +63,33 @@ GITHUB_TOKEN=<token> EXPLORER=qtl ENV=prod uv run cdk synth
    `AWS_ROLE_ARN`, which Sage IT creates in that AWS account.
 2. Create the `<explorer>-<env>` GitHub environment, limited to the `main` branch.
 3. Add `<explorer>/<env>` to `DEPLOYABLE_TARGETS` in [tools/deploy_plan.py](./tools/deploy_plan.py).
-   Until then, neither merges nor manual runs deploy it. The merge that adds it doesn't deploy it
-   either, because `tools/` isn't CDK code, so run the deploy workflow once afterwards.
+   Until then, neither merges nor the Deploy form deploy it. The merge that adds it doesn't deploy
+   it either, because `tools/` isn't CDK code, so run Deploy once afterwards.
 
 # How deploys work
 
 Every explorer environment deploys from `main` with GitHub Actions:
 
 - A PR to `main` runs the checks: dependency audit, unit tests and `cdk synth`.
-- Merging to `main` runs the [deploy workflow](./.github/workflows/deploy.yaml). Its plan step
-  deploys each deployable target whose own config (`config/<explorer>/base.yaml` or
+- Merging to `main` runs the [deploy workflow](./.github/workflows/deploy.yaml). Its first job,
+  **Check what to deploy**, deploys each deployable target whose own config (`config/<explorer>/base.yaml` or
   `config/<explorer>/<env>.yaml`) or CDK code (`app.py`, `cdk.json`, `pyproject.toml`, `uv.lock`
   or `src/`) changed, and the run summary says why each target deploys or why nothing does.
-- **Actions → deploy → Run workflow** on `main` redeploys every deployable target, e.g. to pick up new
-  `edge` images. Anyone with write access to this repo can run it.
+- **Actions → Deploy → Run workflow** on `main` opens the Deploy form: choose the explorer and
+  environment, then tick **Deploy the app and API** (e.g. to pick up new `edge` images), **Load the
+  data release**, or both. A run from any other branch stops before it deploys anything. Anyone
+  with write access to this repo can run it.
 - Each target deploys in its own job, with the role in its `AWS_ROLE_ARN`, through the
   `<explorer>-<env>` GitHub environment (e.g. `qtl-dev`). A failed deploy doesn't stop the
   other targets, and isn't retried by the next merge, because the plan compares each merge only
-  with the one before it. To retry, run the deploy workflow or use **Re-run failed jobs**.
+  with the one before it. To retry, use **Re-run failed jobs**, which reruns only the failed job,
+  or run Deploy again.
+- One run per environment at a time: another run for the same environment waits until this one,
+  app and data, has finished.
 - A deploy always applies the latest `main`, not the commit that started its run, so a slower,
   older run can't roll back a newer deploy.
-- **Actions → data-load → Run workflow**, or the deploy workflow with **Also load data**
-  ticked, loads the release in the environment's data image. Other deploys don't
-  reload data. See [Data release](./docs/releasing.md#data-release).
+- Merges never load data. A data load runs only when **Load the data release** is ticked, after
+  the app deploy if both are ticked. See [Data release](./docs/releasing.md#data-release).
 - The deployable targets are listed in `DEPLOYABLE_TARGETS` in
   [tools/deploy_plan.py](./tools/deploy_plan.py). Today that's `qtl/dev`.
 
