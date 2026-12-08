@@ -36,16 +36,24 @@ DEPLOYABLE_TARGETS: tuple[str, ...] = ("qtl/dev",)
 CDK_CODE_FILES: tuple[str, ...] = ("app.py", "cdk.json", "pyproject.toml", "uv.lock")
 CDK_CODE_DIRS: tuple[str, ...] = ("src/",)
 NULL_SHA = "0" * 40
-NO_BASE_REASON = "no earlier commit to compare against"
-MANUAL_RUN_REASON = "the workflow was run manually"
+NO_BASE_REASON = "because there's no earlier commit to compare with"
+MANUAL_RUN_REASON = "as asked on the Deploy form"
+# The Deploy form's checkbox labels, quoted in messages so people find the right box.
+APP_LABEL = "Deploy the app and API"
+DATA_LABEL = "Load the data release"
+APP_ACTION = "deploying the app and API"
+DATA_ACTION = "loading the data release"
 MAIN_REF = "refs/heads/main"
 MAIN_ONLY_MESSAGE = (
     "Can't deploy from this branch. Deploys run from main only, so each environment "
     "matches reviewed code. Run it again and choose main under 'Use workflow from'."
 )
 NOTHING_SELECTED_MESSAGE = (
-    "Nothing to deploy. Tick 'Deploy the app and API', 'Load the data release', "
+    f"Nothing to deploy. Tick '{APP_LABEL}', '{DATA_LABEL}', "
     "or both, then run it again."
+)
+NOTHING_CHANGED_MESSAGE = (
+    "Nothing to deploy. This merge didn't change any explorer's config or CDK code."
 )
 # Config paths as git sees them, relative to the repo root.
 REPO_CONFIG_DIR = Path(CONFIG_DIR_NAME)
@@ -111,19 +119,19 @@ def plan_deploys(
         explorer, environment = target.split("/")
         if new_configs.get(target) is None:
             logger.warning(
-                "%s is deployable but %s is missing; skipping it.",
-                target,
+                "Skipping %s: it's set up, but %s is missing.",
+                display_target(target),
                 target_config_path(target),
             )
             continue
         if deploy_all_reason:
             reason = deploy_all_reason
         elif cdk_changes:
-            reason = f"CDK code changed ({', '.join(cdk_changes)})"
+            reason = f"because {', '.join(cdk_changes)} changed"
         elif old_configs.get(target) != new_configs[target]:
             config_files = [target_base_config_path(target), target_config_path(target)]
             changed = [path for path in config_files if path in changed_files]
-            reason = f"{', '.join(changed) or 'its config'} changed"
+            reason = f"because {', '.join(changed) or 'its config'} changed"
         else:
             continue
         # Only the head config is checked: the base one may predate a key rename.
@@ -159,7 +167,10 @@ def commit_exists(sha: str | None, cwd: Path) -> bool:
 def changed_files_between(base: str, head: str, cwd: Path) -> list[str]:
     result = _git(["diff", "--name-only", base, head], cwd)
     if result.returncode != 0:
-        raise GitError(f"git diff {base} {head} failed: {result.stderr.strip()}")
+        raise GitError(
+            f"Can't tell what this merge changed. git diff {base} {head} failed: "
+            f"{result.stderr.strip()}. Run Deploy by hand to deploy the targets you need."
+        )
     return [line for line in result.stdout.splitlines() if line]
 
 
@@ -170,7 +181,10 @@ def read_yaml_at(commit: str, path: str, cwd: Path) -> object | None:
     try:
         return yaml.safe_load(result.stdout)
     except yaml.YAMLError as error:
-        raise ConfigError(f"{path} at {commit} is not valid YAML: {error}") from error
+        raise ConfigError(
+            f"Can't read {path} at {commit}. It isn't valid YAML ({error}). "
+            "Fix the file on main, then run Deploy again."
+        ) from error
 
 
 def read_config_at(commit: str, target: str, cwd: Path) -> dict | None:
@@ -186,7 +200,11 @@ def plan_from_git(base: str | None, head: str, cwd: Path) -> list[TargetPlan]:
     compare = commit_exists(base, cwd)
     if not compare:
         deploy_all_reason = NO_BASE_REASON
-        logger.info("No usable base commit (%s); deploying every target.", base)
+        logger.info(
+            "Can't compare with the previous commit (%s), "
+            "so deploying every explorer environment.",
+            base,
+        )
     else:
         deploy_all_reason = None
     changed_files = changed_files_between(base, head, cwd) if compare else []
@@ -217,7 +235,10 @@ def plan_manual_run(
         raise RequestError(" ".join(problems))
     config = read_config_at(head, target, cwd)
     if config is None:
-        raise ConfigError(f"{target_config_path(target)} doesn't exist at {head}.")
+        raise ConfigError(
+            f"Can't deploy {display_target(target)}. {target_config_path(target)} "
+            f"is missing on main ({head}). Add it, then run Deploy again."
+        )
     explorer, environment = target.split("/")
     parsed = parse_config(config, explorer, environment, target_config_path(target))
     return [
@@ -235,16 +256,17 @@ def plan_manual_run(
 
 def summary_lines(plans: list[TargetPlan]) -> list[str]:
     if not plans:
-        return ["Nothing to deploy: no deployable target's config or CDK code changed."]
+        return [NOTHING_CHANGED_MESSAGE]
     lines = []
     for plan in plans:
         actions = [
-            name
-            for name, wanted in (("app deploy", plan.app), ("data load", plan.data))
+            action
+            for action, wanted in ((APP_ACTION, plan.app), (DATA_ACTION, plan.data))
             if wanted
         ]
         lines.append(
-            f"- **{plan.target}**: {' and '.join(actions)}, because {plan.reason}"
+            f"- **{display_target(plan.target)}**: "
+            f"{', then '.join(actions)} {plan.reason}"
         )
     return lines
 

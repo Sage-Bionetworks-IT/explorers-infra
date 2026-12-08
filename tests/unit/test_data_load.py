@@ -1,4 +1,6 @@
 import json
+import re
+from pathlib import Path
 from unittest.mock import Mock
 
 import boto3
@@ -13,6 +15,8 @@ from tools.data_load import (
     FINAL_LOG_POLLS,
     LOST_TRACK_REASON,
     MISSING_TASK_POLLS,
+    RERUN_LABEL,
+    SUMMARY_HEADING,
     DataLoadError,
     LoadResult,
     DataLoadStackOutputs,
@@ -26,7 +30,9 @@ from tools.data_load import (
     start_load,
     stop_load,
     summary_lines,
+    task_id,
 )
+from tools.deploy_plan import APP_LABEL
 
 REGION = "us-east-1"
 TASK_ARN = "arn:aws:ecs:us-east-1:123456789012:task/example-cluster/abc123"
@@ -114,7 +120,10 @@ def test_reads_the_stack_outputs():
             },
             {"StackName": "example-dev-data-load"},
         )
-        assert read_stack_outputs(cloudformation, "example-dev-data-load") == STACK
+        assert (
+            read_stack_outputs(cloudformation, "example-dev-data-load", "example/dev")
+            == STACK
+        )
 
 
 def test_missing_outputs_stop_with_a_message():
@@ -132,8 +141,11 @@ def test_missing_outputs_stop_with_a_message():
                 ]
             },
         )
-        with pytest.raises(DataLoadError, match="missing the outputs ClusterName"):
-            read_stack_outputs(cloudformation, "example-dev-data-load")
+        with pytest.raises(
+            DataLoadError,
+            match=r"example dev yet\. .* out of date \(missing ClusterName",
+        ):
+            read_stack_outputs(cloudformation, "example-dev-data-load", "example/dev")
 
 
 def test_a_missing_stack_asks_to_deploy_first():
@@ -144,8 +156,10 @@ def test_a_missing_stack_asks_to_deploy_first():
             service_error_code="ValidationError",
             service_message="Stack with id example-dev-data-load does not exist",
         )
-        with pytest.raises(DataLoadError, match="Deploy the environment"):
-            read_stack_outputs(cloudformation, "example-dev-data-load")
+        with pytest.raises(
+            DataLoadError, match=f"doesn't exist. Run Deploy with '{APP_LABEL}' ticked"
+        ):
+            read_stack_outputs(cloudformation, "example-dev-data-load", "example/dev")
 
 
 def test_lists_running_loads_of_the_family(ecs):
@@ -426,7 +440,7 @@ def test_summary_explains_a_task_that_never_ran():
         container_reason=None,
     )
     lines = summary_lines("example/dev", TASK_ARN, result)
-    assert lines[0] == "- **example/dev**: data load failed"
+    assert lines[0] == "- **example dev**: data load failed"
     assert "never started or was killed" in lines[2]
     assert "CannotPullContainerError" in lines[3]
 
@@ -478,7 +492,10 @@ def test_main_refuses_while_another_load_runs(monkeypatch, ecs, logs):
     stub_clients(monkeypatch, ecs, logs[0])
     stubber.add_response("list_tasks", {"taskArns": [TASK_ARN]})
     stubber.add_response("list_tasks", {"taskArns": []})
-    with pytest.raises(SystemExit, match="Another data load for example/dev"):
+    with pytest.raises(
+        SystemExit,
+        match=rf"Another data load for example dev is still running \(task {task_id(TASK_ARN)}\)",
+    ):
         main()
 
 
@@ -517,7 +534,9 @@ def test_main_stops_the_task_when_it_loses_track_of_it(monkeypatch, ecs, logs):
         {"cluster": STACK.cluster, "task": TASK_ARN, "reason": LOST_TRACK_REASON},
     )
     monkeypatch.setattr("tools.data_load.follow_load", lose_track)
-    with pytest.raises(SystemExit, match="Asked ECS to stop it"):
+    with pytest.raises(
+        SystemExit, match=f"Asked AWS to stop it. .*choose '{re.escape(RERUN_LABEL)}'"
+    ):
         main()
 
 
@@ -563,3 +582,16 @@ def test_main_stops_the_task_when_the_run_is_cancelled(
         main()
     assert exit_info.value.code == 130
     assert output.read_text() == f"task_arn={TASK_ARN}\n"
+
+
+def test_the_workflow_stops_a_cancelled_task_with_the_same_reason():
+    workflow = Path(__file__).parents[2] / ".github/workflows/aws-data-load.yaml"
+    assert f'--reason "{CANCEL_REASON}"' in workflow.read_text()
+
+
+def test_the_summary_heading_and_success_line_use_the_form_terms():
+    result = LoadResult(exit_code=0, stopped_reason=None, container_reason=None)
+    assert summary_lines("example/dev", TASK_ARN, result)[0] == (
+        "- **example dev**: data release loaded"
+    )
+    assert SUMMARY_HEADING == "### Load data release"

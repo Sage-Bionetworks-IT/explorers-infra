@@ -36,11 +36,13 @@ permissions:
 
 jobs:
   test:
+    name: Checks
     uses: ./.github/workflows/test.yaml
     with:
       explorer: ${{ inputs.explorer }}
       environment: ${{ inputs.environment }}
   aws-deploy:
+    name: Deploy app
     needs: test
     if: inputs.app
     permissions:
@@ -52,6 +54,7 @@ jobs:
       environment: ${{ inputs.environment }}
       role-to-assume: ${{ inputs.aws-role-arn }}
   data-load:
+    name: Load data release
     needs: [test, aws-deploy]
     # Runs after the app deploy, or straight after the checks when only data was asked for.
     if: >-

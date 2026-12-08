@@ -74,7 +74,7 @@ jobs:
           APP: ${{ inputs.app }}
           DATA: ${{ inputs.data }}
   deploy:
-    name: ${{ matrix.target }}
+    name: ${{ matrix.explorer }} ${{ matrix.environment }}
     needs: plan
     if: needs.plan.outputs.has_targets == 'true'
     strategy:

@@ -25,6 +25,7 @@ import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
 from src.data_load_stack import LOG_STREAM_PREFIX, OUTPUT_KEYS, data_load_name
+from tools.deploy_plan import APP_LABEL, display_target
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -32,10 +33,12 @@ logger = logging.getLogger(__name__)
 DEFAULT_REGION = "us-east-1"
 POLL_SECONDS = 15
 STOPPED = "STOPPED"
-CANCEL_REASON = "The GitHub Actions run that started this data load was cancelled"
+CANCEL_REASON = "Stopped: the GitHub run that started this data load was cancelled"
 LOST_TRACK_REASON = (
-    "The GitHub Actions run that started this data load lost track of it"
+    "Stopped: the GitHub run that started this data load stopped following it"
 )
+RERUN_LABEL = "Re-run failed jobs"
+SUMMARY_HEADING = "### Load data release"
 # ECS can take a moment to show a task it just started; give it about a minute.
 MISSING_TASK_POLLS = 4
 # The loader's last record, and the fields that tell where the release stands after it.
@@ -79,15 +82,22 @@ class LoadResult:
         return self.exit_code == 0
 
 
-def read_stack_outputs(cloudformation: Any, name: str) -> DataLoadStackOutputs:
+def task_id(task_arn: str) -> str:
+    return task_arn.rsplit("/", 1)[-1]
+
+
+def read_stack_outputs(
+    cloudformation: Any, name: str, target: str
+) -> DataLoadStackOutputs:
     try:
         stack = cloudformation.describe_stacks(StackName=name)["Stacks"][0]
     except ClientError as error:
         if "does not exist" not in str(error):
             raise
         raise DataLoadError(
-            f"Stack {name} doesn't exist. "
-            "Deploy the environment, then run the data load again."
+            f"Can't load data into {display_target(target)} yet. Its stack {name} "
+            f"doesn't exist. Run Deploy with '{APP_LABEL}' ticked, then load the "
+            "data release again."
         ) from error
     outputs = {
         output["OutputKey"]: output["OutputValue"]
@@ -96,8 +106,9 @@ def read_stack_outputs(cloudformation: Any, name: str) -> DataLoadStackOutputs:
     missing = [key for key in OUTPUT_KEYS if not outputs.get(key)]
     if missing:
         raise DataLoadError(
-            f"Stack {name} is missing the outputs {', '.join(missing)}. "
-            "Deploy the environment, then run the data load again."
+            f"Can't load data into {display_target(target)} yet. Its stack {name} is "
+            f"out of date (missing {', '.join(missing)}). Run Deploy with "
+            f"'{APP_LABEL}' ticked, then try again."
         )
     return DataLoadStackOutputs(
         cluster=outputs["ClusterName"],
@@ -146,15 +157,15 @@ def start_load(ecs: Any, stack: DataLoadStackOutputs, started_by: str) -> str:
             for failure in response.get("failures", [])
         )
         raise DataLoadError(
-            f"The data load task did not start ({reasons or 'no task returned'}). "
-            "The database was not changed."
+            f"The data load didn't start ({reasons or 'no task returned'}). The "
+            "current data wasn't changed. Run it again; if it fails the same way, "
+            "ask a developer."
         )
     return response["tasks"][0]["taskArn"]
 
 
 def log_stream_name(stack: DataLoadStackOutputs, task_arn: str) -> str:
-    task_id = task_arn.rsplit("/", 1)[-1]
-    return f"{LOG_STREAM_PREFIX}/{stack.container}/{task_id}"
+    return f"{LOG_STREAM_PREFIX}/{stack.container}/{task_id(task_arn)}"
 
 
 def parse_record(message: str) -> dict | None:
@@ -256,7 +267,7 @@ def follow_load(
             missing_polls += 1
             if missing_polls > MISSING_TASK_POLLS:
                 raise DataLoadError(
-                    f"ECS still doesn't show {task_arn} after {missing_polls} checks"
+                    f"ECS still doesn't show the task after {missing_polls} checks"
                 )
         elif task.get("lastStatus") == STOPPED:
             if not saw_last_record:
@@ -296,19 +307,21 @@ def stop_after_losing_track(
         stop_load(ecs, cluster, task_arn, reason=LOST_TRACK_REASON)
     except (BotoCoreError, ClientError) as stop_error:
         return (
-            f"Lost track of {task_arn}, which may still be running: {error}. "
-            f"Stopping it failed too: {stop_error}"
+            "Stopped following the data load, and it may still be running "
+            f"(task {task_id(task_arn)}: {error}). Stopping it also failed: "
+            f"{stop_error}. Ask a developer to stop it in the AWS console before you "
+            "run it again."
         )
     return (
-        f"Lost track of {task_arn}: {error}. Asked ECS to stop it; "
-        "run the data load again once it has stopped."
+        f"Stopped following the data load (task {task_id(task_arn)}: {error}). "
+        f"Asked AWS to stop it. Once it has stopped, choose '{RERUN_LABEL}'."
     )
 
 
 # TODO(EX-335): add the task's image and digest, since the data image's edge tag moves
 def summary_lines(target: str, task_arn: str, result: LoadResult) -> list[str]:
-    outcome = "succeeded" if result.succeeded else "failed"
-    lines = [f"- **{target}**: data load {outcome}", f"- Task: `{task_arn}`"]
+    outcome = "data release loaded" if result.succeeded else "data load failed"
+    lines = [f"- **{display_target(target)}**: {outcome}", f"- Task: `{task_arn}`"]
     if result.exit_code is None:
         lines.append("- The loader never started or was killed, so it has no exit code")
     else:
@@ -344,12 +357,15 @@ def main() -> None:
         stack = read_stack_outputs(
             boto3.client("cloudformation", region_name=region),
             data_load_name(args.explorer, args.environment),
+            target,
         )
         running = running_load_tasks(ecs, stack)
         if running:
+            logger.info("Running data load tasks: %s", ", ".join(running))
             raise DataLoadError(
-                f"Another data load for {target} is running: {', '.join(running)}. "
-                "Wait for it to finish or stop it, then run this again."
+                f"Another data load for {display_target(target)} is still running "
+                f"(task {', '.join(task_id(arn) for arn in running)}). Wait for it to "
+                "finish, then run this again. The current data wasn't changed."
             )
         task_arn = start_load(
             ecs, stack, started_by=f"github-{os.getenv('GITHUB_RUN_ID', 'manual')}"
@@ -370,7 +386,10 @@ def main() -> None:
         result = follow_load(ecs, follower, stack, task_arn)
     except KeyboardInterrupt:
         stop_load(ecs, stack.cluster, task_arn)
-        logger.warning("Cancelled: asked ECS to stop %s", task_arn)
+        logger.warning(
+            "Run cancelled. Asked AWS to stop the data load (task %s).",
+            task_id(task_arn),
+        )
         sys.exit(130)
     except (DataLoadError, BotoCoreError, ClientError) as error:
         raise SystemExit(
@@ -381,7 +400,7 @@ def main() -> None:
     for line in lines:
         logger.info(line)
     write_github_file(
-        "GITHUB_STEP_SUMMARY", "### Data load\n\n" + "\n".join(lines) + "\n"
+        "GITHUB_STEP_SUMMARY", f"{SUMMARY_HEADING}\n\n" + "\n".join(lines) + "\n"
     )
     sys.exit(0 if result.succeeded else 1)
 

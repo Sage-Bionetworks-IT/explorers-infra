@@ -29,23 +29,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Checkout repository
+      - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.11.7"
           checksum: "6681d691eb7f9c00ac6a3af54252f7ab29ae72f0c8f95bdc7f9d1401c23ea868"
-      - name: Install python dependencies
+      - name: Install Python dependencies
         run: uv sync --frozen --no-group dev
-      - name: Assume AWS Role
+      - name: Sign in to AWS
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           aws-region: ${{ inputs.aws-region }}
           role-to-assume: ${{ inputs.role-to-assume }}
           # Names the target so CloudTrail can tell apart targets that share a role. STS allows 64 characters.
           role-session-name: ${{ github.event.repository.name }}-${{ github.run_id }}-${{ inputs.explorer }}-${{ inputs.environment }}
-      - name: Run data load
+      - name: Load the data release
         id: load
         run: uv run python -m tools.data_load --explorer "$EXPLORER" --environment "$ENVIRONMENT"
         env:
@@ -59,7 +59,7 @@ jobs:
         run: |
           cluster="${TASK_ARN#*:task/}"
           aws ecs stop-task --cluster "${cluster%/*}" --task "$TASK_ARN" \
-            --reason "The GitHub Actions run that started this data load was cancelled" > /dev/null
+            --reason "Stopped: the GitHub run that started this data load was cancelled" > /dev/null
           aws ecs wait tasks-stopped --cluster "${cluster%/*}" --tasks "$TASK_ARN"
         env:
           TASK_ARN: ${{ steps.load.outputs.task_arn }}

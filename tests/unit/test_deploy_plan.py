@@ -7,11 +7,16 @@ import yaml
 from src.config_loader import ConfigError
 from tests.unit.example_config import VALID_CONFIG
 from tools.deploy_plan import (
+    APP_ACTION,
+    APP_LABEL,
+    DATA_ACTION,
+    DATA_LABEL,
     DEPLOYABLE_TARGETS,
     MAIN_ONLY_MESSAGE,
     MAIN_REF,
     MANUAL_RUN_REASON,
     NO_BASE_REASON,
+    NOTHING_CHANGED_MESSAGE,
     NOTHING_SELECTED_MESSAGE,
     NULL_SHA,
     GitError,
@@ -48,13 +53,13 @@ def test_deploy_form_offers_the_deployable_explorers_and_environments():
     assert inputs["environment"]["options"] == list(dict.fromkeys(environments))
 
 
-def test_the_error_message_quotes_the_form_labels():
+def test_messages_quote_the_form_labels_as_the_form_shows_them():
     workflow_path = Path(__file__).parents[2] / ".github/workflows/deploy.yaml"
-    inputs = yaml.safe_load(workflow_path.read_text())[True]["workflow_dispatch"][
-        "inputs"
-    ]
-    assert f"'{inputs['app']['description']}'" in NOTHING_SELECTED_MESSAGE
-    assert f"'{inputs['data']['description']}'" in NOTHING_SELECTED_MESSAGE
+    workflow = yaml.safe_load(workflow_path.read_text())
+    inputs = workflow[True]["workflow_dispatch"]["inputs"]
+    assert inputs["app"]["description"] == APP_LABEL
+    assert inputs["data"]["description"] == DATA_LABEL
+    assert f"'{APP_LABEL}', '{DATA_LABEL}'" in NOTHING_SELECTED_MESSAGE
 
 
 def test_config_change_deploys_that_target():
@@ -65,7 +70,7 @@ def test_config_change_deploys_that_target():
     assert [plan.target for plan in plans] == [TARGET]
     assert plans[0].app is True
     assert plans[0].aws_role_arn == VALID_CONFIG["AWS_ROLE_ARN"]
-    assert plans[0].reason == f"{target_config_path(TARGET)} changed"
+    assert plans[0].reason == f"because {target_config_path(TARGET)} changed"
 
 
 @pytest.mark.parametrize(
@@ -106,9 +111,9 @@ def test_target_without_a_config_file_is_skipped():
 def test_summary_explains_each_target_and_the_empty_case():
     plans = plan_deploys(["app.py"], configs(VALID_CONFIG), configs(VALID_CONFIG))
     assert summary_lines(plans) == [
-        f"- **{TARGET}**: app deploy, because CDK code changed (app.py)"
+        f"- **qtl dev**: {APP_ACTION} because app.py changed"
     ]
-    assert summary_lines([])[0].startswith("Nothing to deploy")
+    assert summary_lines([]) == [NOTHING_CHANGED_MESSAGE]
 
 
 def git(repo: Path, *args: str) -> str:
@@ -154,7 +159,7 @@ def test_plan_from_git_deploys_the_target_when_its_base_yaml_changes(repo):
     )
     plans = plan_from_git(base, head, repo)
     assert [plan.target for plan in plans] == [TARGET]
-    assert plans[0].reason == f"{target_base_config_path(TARGET)} changed"
+    assert plans[0].reason == f"because {target_base_config_path(TARGET)} changed"
 
 
 def test_plan_from_git_ignores_a_base_value_the_environment_overrides(repo):
@@ -216,7 +221,8 @@ def test_malformed_yaml_at_a_commit_names_the_file(repo):
     (repo / target_config_path(TARGET)).write_text("bad: [\n")
     git(repo, "commit", "-q", "-am", "break")
     with pytest.raises(
-        ConfigError, match=f"{target_config_path(TARGET)} at .* is not valid YAML"
+        ConfigError,
+        match=f"Can't read {target_config_path(TARGET)} at .*\\. It isn't valid YAML",
     ):
         plan_from_git(head, git(repo, "rev-parse", "HEAD"), repo)
 
@@ -236,7 +242,7 @@ def test_summary_names_each_step_of_a_manual_run(repo):
     head = commit_config(repo, VALID_CONFIG, "config")
     plans = plan_manual_run(TARGET, head, repo, ref=MAIN_REF, app=True, data=True)
     assert summary_lines(plans) == [
-        f"- **{TARGET}**: app deploy and data load, because {MANUAL_RUN_REASON}"
+        f"- **qtl dev**: {APP_ACTION}, then {DATA_ACTION} {MANUAL_RUN_REASON}"
     ]
 
 
@@ -276,5 +282,8 @@ def test_not_set_up_names_the_targets_people_can_choose():
 
 def test_manual_run_needs_the_targets_config(repo):
     head = commit_config(repo, {}, "no target config", "README.yaml")
-    with pytest.raises(ConfigError, match="doesn't exist"):
+    with pytest.raises(
+        ConfigError,
+        match=f"Can't deploy qtl dev. {target_config_path(TARGET)} is missing on main",
+    ):
         plan_manual_run(TARGET, head, repo, ref=MAIN_REF, app=True, data=False)
