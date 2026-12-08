@@ -15,6 +15,8 @@ from tools.data_load import (
     FINAL_LOG_POLLS,
     LOST_TRACK_REASON,
     MISSING_TASK_POLLS,
+    DIDNT_START_TITLE,
+    FAILED_TITLE,
     RERUN_LABEL,
     DataLoadError,
     LoadResult,
@@ -513,13 +515,19 @@ def test_main_ends_an_aws_error_with_its_message(monkeypatch, ecs, logs):
 
 
 def lose_track(*args, **kwargs):
+    raise DataLoadError(
+        f"ECS still doesn't show the task after {MISSING_TASK_POLLS + 1} checks"
+    )
+
+
+def aws_error_while_following(*args, **kwargs):
     raise ClientError(
         {"Error": {"Code": "ThrottlingException", "Message": "Rate exceeded"}},
         "DescribeTasks",
     )
 
 
-def test_main_stops_the_task_when_it_loses_track_of_it(monkeypatch, ecs, logs):
+def test_main_stops_a_task_ecs_never_shows(monkeypatch, ecs, logs, capsys):
     from tools.data_load import main
 
     ecs, stubber = ecs
@@ -537,6 +545,7 @@ def test_main_stops_the_task_when_it_loses_track_of_it(monkeypatch, ecs, logs):
         SystemExit, match=f"Asked AWS to stop it. .*choose '{re.escape(RERUN_LABEL)}'"
     ):
         main()
+    assert f"::error title={FAILED_TITLE}::Stopped following" in capsys.readouterr().out
 
 
 def test_main_says_the_task_may_still_run_when_stopping_it_fails(
@@ -593,3 +602,120 @@ def test_the_summary_success_line_uses_the_form_terms():
     assert summary_lines("example/dev", TASK_ARN, result)[0] == (
         "- **example dev**: data release loaded"
     )
+
+
+def test_main_leaves_the_task_running_after_an_aws_error_while_following(
+    monkeypatch, ecs, logs, capsys
+):
+    from tools.data_load import main
+
+    ecs, stubber = ecs
+    stub_clients(monkeypatch, ecs, logs[0])
+    stubber.add_response("list_tasks", {"taskArns": []})
+    stubber.add_response("list_tasks", {"taskArns": []})
+    stubber.add_response("run_task", {"tasks": [{"taskArn": TASK_ARN}], "failures": []})
+    monkeypatch.setattr("tools.data_load.follow_load", aws_error_while_following)
+    with pytest.raises(SystemExit, match="It was left running") as exit_info:
+        main()
+    # The stubber would fail on any stop_task call, so none was made.
+    stubber.assert_no_pending_responses()
+    assert STACK.log_group in str(exit_info.value)
+    assert f"::error title={FAILED_TITLE}::" in capsys.readouterr().out
+
+
+def test_main_shows_why_a_data_load_didnt_start(monkeypatch, ecs, logs, capsys):
+    from tools.data_load import main
+
+    ecs, stubber = ecs
+    stub_clients(monkeypatch, ecs, logs[0])
+    stubber.add_response("list_tasks", {"taskArns": [TASK_ARN]})
+    stubber.add_response("list_tasks", {"taskArns": []})
+    with pytest.raises(SystemExit):
+        main()
+    assert f"::error title={DIDNT_START_TITLE}::Another data load" in (
+        capsys.readouterr().out
+    )
+
+
+def test_main_shows_a_failed_load_on_the_run_page(monkeypatch, ecs, logs, capsys):
+    from tools.data_load import main
+
+    ecs, stubber = ecs
+    stub_clients(monkeypatch, ecs, logs[0])
+    stubber.add_response("list_tasks", {"taskArns": []})
+    stubber.add_response("list_tasks", {"taskArns": []})
+    stubber.add_response("run_task", {"tasks": [{"taskArn": TASK_ARN}], "failures": []})
+    failed = LoadResult(exit_code=1, stopped_reason=None, container_reason=None)
+    monkeypatch.setattr("tools.data_load.follow_load", lambda *args, **kwargs: failed)
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    assert exit_info.value.code == 1
+    assert (
+        f"::error title={FAILED_TITLE}::The data load into example dev failed "
+        "(loader exit code 1)"
+    ) in capsys.readouterr().out
+
+
+def test_main_follows_the_log_with_workflow_commands_paused(
+    monkeypatch, ecs, logs, capsys
+):
+    from tools.data_load import main
+
+    ecs, stubber = ecs
+    stub_clients(monkeypatch, ecs, logs[0])
+    stubber.add_response("list_tasks", {"taskArns": []})
+    stubber.add_response("list_tasks", {"taskArns": []})
+    stubber.add_response("run_task", {"tasks": [{"taskArn": TASK_ARN}], "failures": []})
+
+    def follow(*args, **kwargs):
+        print("::error::a loader line that must not become an annotation")
+        return LoadResult(exit_code=0, stopped_reason=None, container_reason=None)
+
+    monkeypatch.setattr("tools.data_load.follow_load", follow)
+    main()
+    out = capsys.readouterr().out.splitlines()
+    token = out[0].removeprefix("::stop-commands::")
+    assert out == [
+        f"::stop-commands::{token}",
+        "::error::a loader line that must not become an annotation",
+        f"::{token}::",
+    ]
+
+
+def test_error_records_show_their_events_fields():
+    record = {
+        "time": "2026-12-08T05:06:07.000+00:00",
+        "level": "ERROR",
+        "event": "collection_import_failed",
+        "message": "mongoimport failed for collection 'eqtl'",
+        "run_id": "r1",
+        "product": "qtl",
+        "data_file": "syn1",
+        "data_version": "6",
+        "collection": "eqtl",
+        "error": "connection refused\nretrying failed",
+    }
+    assert format_log_line(json.dumps(record)) == (
+        "05:06:07 ERROR collection_import_failed: mongoimport failed for collection 'eqtl'"
+        "\n  collection=eqtl"
+        "\n  error=connection refused\n    retrying failed"
+    )
+
+
+def test_info_records_stay_one_line():
+    record = {"time": "2026-12-08T05:06:07.000+00:00", "level": "INFO", "event": "x"}
+    record |= {"message": "Imported", "collection": "eqtl", "documents": 3}
+    assert format_log_line(json.dumps(record)) == "05:06:07 INFO x: Imported"
+
+
+def test_a_failed_run_shows_its_error():
+    record = {
+        "time": "2026-12-08T05:06:07.000+00:00",
+        "level": "ERROR",
+        "event": "run_completed",
+        "message": "Data load failed",
+        "outcome": "failed",
+        "error": "Failed to import eqtl",
+        "duration_ms": 5,
+    }
+    assert "\n  error=Failed to import eqtl" in format_log_line(json.dumps(record))

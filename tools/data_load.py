@@ -26,6 +26,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from src.data_load_stack import LOG_STREAM_PREFIX, OUTPUT_KEYS, data_load_name
 from tools.deploy_plan import APP_LABEL, display_target
+from tools.github_actions import error_annotation, workflow_commands_paused
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -38,6 +39,8 @@ LOST_TRACK_REASON = (
     "Stopped: the GitHub run that started this data load stopped following it"
 )
 RERUN_LABEL = "Re-run failed jobs"
+DIDNT_START_TITLE = "Data load didn't start"
+FAILED_TITLE = "Data load failed"
 # ECS can take a moment to show a task it just started; give it about a minute.
 MISSING_TASK_POLLS = 4
 # The loader's last record, and the fields that tell where the release stands after it.
@@ -46,9 +49,14 @@ RUN_COMPLETED_FIELDS = (
     "outcome",
     "live_release",
     "failed_step",
+    "error",
     "collections_swapped",
     "collections_not_swapped",
 )
+# Every loader record has these; the rest of a record are its event's own fields.
+RECORD_KEYS = ["time", "level", "event", "message", "exception"]
+RUN_CONTEXT_KEYS = ["run_id", "product", "data_file", "data_version"]
+DETAILED_LEVELS = ("WARNING", "ERROR", "CRITICAL")
 # The last lines reach CloudWatch a few seconds after the task stops; wait up to 30 seconds.
 FINAL_LOG_POLLS = 6
 FINAL_LOG_POLL_SECONDS = 5
@@ -181,6 +189,11 @@ def is_run_completed(message: str) -> bool:
     return record is not None and record.get("event") == RUN_COMPLETED_EVENT
 
 
+def format_detail(key: str, value: object) -> str:
+    text = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+    return f"{key}={text}".replace("\n", "\n    ")
+
+
 def format_log_line(message: str) -> str:
     """Show the loader's JSON records as short readable lines"""
     record = parse_record(message)
@@ -189,12 +202,18 @@ def format_log_line(message: str) -> str:
     clock = str(record.get("time", ""))[11:19]
     line = f"{clock} {record.get('level', '')} {record.get('event') or '-'}: {record.get('message', '')}"
     if record.get("event") == RUN_COMPLETED_EVENT:
-        details = [
-            f"{key}={', '.join(value) if isinstance(value, list) else value}"
-            for key in RUN_COMPLETED_FIELDS
-            if (value := record.get(key)) not in (None, [], "")
-        ]
-        line += "".join(f"\n  {detail}" for detail in details)
+        keys: list[str] = list(RUN_COMPLETED_FIELDS)
+    elif record.get("level") in DETAILED_LEVELS:
+        # Their cause, e.g. mongoimport's stderr, is in the event's own fields.
+        keys = [key for key in record if key not in RECORD_KEYS + RUN_CONTEXT_KEYS]
+    else:
+        keys = []
+    details = [
+        format_detail(key, value)
+        for key in keys
+        if (value := record.get(key)) not in (None, [], "")
+    ]
+    line += "".join(f"\n  {detail}" for detail in details)
     if record.get("exception"):
         line += f"\n{record['exception']}"
     return line
@@ -301,7 +320,7 @@ def stop_load(
 def stop_after_losing_track(
     ecs: Any, cluster: str, task_arn: str, error: Exception
 ) -> str:
-    """Stop a task the run can no longer follow, so the next run can't overlap it"""
+    """Stop a task ECS never showed, so a late start can't run unwatched"""
     try:
         stop_load(ecs, cluster, task_arn, reason=LOST_TRACK_REASON)
     except (BotoCoreError, ClientError) as stop_error:
@@ -314,6 +333,34 @@ def stop_after_losing_track(
     return (
         f"Stopped following the data load (task {task_id(task_arn)}: {error}). "
         f"Asked AWS to stop it. Once it has stopped, choose '{RERUN_LABEL}'."
+    )
+
+
+def left_running_message(
+    task_arn: str, error: Exception, stack: DataLoadStackOutputs
+) -> str:
+    return (
+        f"Stopped following the data load (task {task_id(task_arn)}: {error}). It "
+        "was left running, because stopping it during its swap could leave a mixed "
+        f"release. Its log is in CloudWatch under {stack.log_group}. A new data load "
+        f"won't start until it finishes; if it failed, choose '{RERUN_LABEL}'."
+    )
+
+
+def failure_message(target: str, result: LoadResult) -> str:
+    reasons = [
+        (
+            f"loader exit code {result.exit_code}"
+            if result.exit_code is not None
+            else "the loader never started or was killed"
+        )
+    ]
+    reasons += [
+        reason for reason in (result.stopped_reason, result.container_reason) if reason
+    ]
+    return (
+        f"The data load into {display_target(target)} failed ({'; '.join(reasons)}). "
+        "The log's last line says what the site serves now (live_release)."
     )
 
 
@@ -370,6 +417,7 @@ def main() -> None:
             ecs, stack, started_by=f"github-{os.getenv('GITHUB_RUN_ID', 'manual')}"
         )
     except (DataLoadError, BotoCoreError, ClientError) as error:
+        print(error_annotation(DIDNT_START_TITLE, str(error)))
         raise SystemExit(str(error)) from error
     write_github_file("GITHUB_OUTPUT", f"task_arn={task_arn}\n")
     logger.info("Started %s", task_arn)
@@ -382,7 +430,8 @@ def main() -> None:
         log_stream_name(stack, task_arn),
     )
     try:
-        result = follow_load(ecs, follower, stack, task_arn)
+        with workflow_commands_paused():
+            result = follow_load(ecs, follower, stack, task_arn)
     except KeyboardInterrupt:
         stop_load(ecs, stack.cluster, task_arn)
         logger.warning(
@@ -390,16 +439,22 @@ def main() -> None:
             task_id(task_arn),
         )
         sys.exit(130)
-    except (DataLoadError, BotoCoreError, ClientError) as error:
-        raise SystemExit(
-            stop_after_losing_track(ecs, stack.cluster, task_arn, error)
-        ) from error
+    except DataLoadError as error:
+        message = stop_after_losing_track(ecs, stack.cluster, task_arn, error)
+        print(error_annotation(FAILED_TITLE, message))
+        raise SystemExit(message) from error
+    except (BotoCoreError, ClientError) as error:
+        message = left_running_message(task_arn, error, stack)
+        print(error_annotation(FAILED_TITLE, message))
+        raise SystemExit(message) from error
 
     lines = summary_lines(target, task_arn, result)
     for line in lines:
         logger.info(line)
     write_github_file("GITHUB_STEP_SUMMARY", "\n".join(lines) + "\n")
-    sys.exit(0 if result.succeeded else 1)
+    if not result.succeeded:
+        print(error_annotation(FAILED_TITLE, failure_message(target, result)))
+        sys.exit(1)
 
 
 if __name__ == "__main__":

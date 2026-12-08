@@ -9,6 +9,7 @@ from tests.unit.example_config import VALID_CONFIG
 from tools.deploy_plan import (
     APP_ACTION,
     APP_LABEL,
+    CANT_DEPLOY_TITLE,
     DATA_ACTION,
     DATA_LABEL,
     DEPLOYABLE_TARGETS,
@@ -287,3 +288,20 @@ def test_manual_run_needs_the_targets_config(repo):
         match=f"Can't deploy qtl dev. {target_config_path(TARGET)} is missing on main",
     ):
         plan_manual_run(TARGET, head, repo, ref=MAIN_REF, app=True, data=False)
+
+
+def test_a_refused_run_shows_why_on_the_run_page(repo, monkeypatch, capsys):
+    from tools.deploy_plan import main
+
+    head = commit_config(repo, VALID_CONFIG, "config")
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["deploy_plan", "--head", head, "--ref", "refs/heads/x", "--target", TARGET]
+        + ["--app", "true", "--data", "false"],
+    )
+    with pytest.raises(SystemExit, match="Can't deploy from this branch"):
+        main()
+    assert capsys.readouterr().out == (
+        f"::error title={CANT_DEPLOY_TITLE}::{MAIN_ONLY_MESSAGE}\n"
+    )

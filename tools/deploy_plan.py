@@ -28,6 +28,7 @@ from src.config_loader import (
     merge_config,
     parse_config,
 )
+from tools.github_actions import error_annotation
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ NOTHING_SELECTED_MESSAGE = (
     f"Nothing to deploy. Tick '{APP_LABEL}', '{DATA_LABEL}', "
     "or both, then run it again."
 )
+CANT_DEPLOY_TITLE = "Can't deploy"
 NOTHING_CHANGED_MESSAGE = (
     "Nothing to deploy. This merge didn't change any explorer's config or CDK code."
 )
@@ -297,12 +299,10 @@ def main() -> None:
             )
         else:
             plans = plan_from_git(args.base, args.head, Path.cwd())
-    except RequestError as error:
-        # Shown on the run's page, so the person who clicked sees why nothing ran.
-        print(f"::error title=Can't deploy::{error}")
-        raise SystemExit(str(error))
-    except (ConfigError, GitError) as error:
-        raise SystemExit(str(error))
+    except (RequestError, ConfigError, GitError) as error:
+        # Shown on the run's page, so whoever ran it sees why nothing deployed.
+        print(error_annotation(CANT_DEPLOY_TITLE, str(error)))
+        raise SystemExit(str(error)) from error
     matrix = json.dumps([asdict(plan) for plan in plans])
     for line in summary_lines(plans):
         logger.info(line)
