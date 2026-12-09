@@ -1,0 +1,68 @@
+# Reusable: run one data load task for an explorer environment and follow it to the end.
+name: aws-data-load
+
+on:
+  workflow_call:
+    inputs:
+      aws-region:
+        type: string
+        default: us-east-1
+      role-to-assume:
+        required: true
+        type: string
+      explorer:
+        required: true
+        type: string
+      environment:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  data-load:
+    environment: ${{ inputs.explorer }}-${{ inputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+    runs-on: ubuntu-latest
+    # Room for a full data load. A timeout cancels the run, and the step below stops the task.
+    timeout-minutes: 60
+    steps:
+      # This run's own commit is enough here: the task's image and settings come from the deployed
+      # stack.
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.11.7"
+          checksum: "6681d691eb7f9c00ac6a3af54252f7ab29ae72f0c8f95bdc7f9d1401c23ea868"
+      - name: Install Python dependencies
+        run: uv sync --frozen --no-group dev
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          aws-region: ${{ inputs.aws-region }}
+          role-to-assume: ${{ inputs.role-to-assume }}
+          # Names the target so CloudTrail can tell apart targets that share a role. STS allows 64 characters.
+          role-session-name: ${{ github.event.repository.name }}-${{ github.run_id }}-${{ inputs.explorer }}-${{ inputs.environment }}
+      - name: Load the data release
+        id: load
+        run: uv run python -m tools.data_load --explorer "$EXPLORER" --environment "$ENVIRONMENT"
+        env:
+          EXPLORER: ${{ inputs.explorer }}
+          ENVIRONMENT: ${{ inputs.environment }}
+      # A cancelled step gets only seconds to clean up, so stop the task here too, and wait for it
+      # to stop so the next queued run doesn't start while the loader is still shutting down.
+      - name: Stop the data load task
+        if: cancelled() && steps.load.outputs.task_arn != ''
+        timeout-minutes: 4
+        run: |
+          cluster="${TASK_ARN#*:task/}"
+          aws ecs stop-task --cluster "${cluster%/*}" --task "$TASK_ARN" \
+            --reason "Stopped: the GitHub run that started this data load was cancelled" > /dev/null
+          aws ecs wait tasks-stopped --cluster "${cluster%/*}" --tasks "$TASK_ARN"
+        env:
+          TASK_ARN: ${{ steps.load.outputs.task_arn }}

@@ -1,11 +1,6 @@
 # reusable template for deployments to AWS accounts
 name: aws-deploy
 
-# Ensures that only one deploy per explorer environment runs at a time.
-concurrency:
-  group: ${{ inputs.explorer }}-${{ inputs.environment }}
-  cancel-in-progress: false
-
 on:
   workflow_call:
     inputs:
@@ -38,35 +33,37 @@ jobs:
     steps:
       # Deploy the newest main, not this run's commit: runs for one target can reach this job out
       # of order, and an older run would otherwise roll back a newer deploy.
-      - name: Checkout repository
+      - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
       # The deployment record keeps this run's commit, which can be older than the main it deploys.
       - name: Record the deployed commit
-        run: echo "Deploying \`main\` at $(git rev-parse HEAD) to ${TARGET}" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "Deploying main at $(git rev-parse HEAD) to ${TARGET}" >> "$GITHUB_STEP_SUMMARY"
         env:
-          TARGET: ${{ inputs.explorer }}/${{ inputs.environment }}
-      - name: Install AWS CLI
+          TARGET: ${{ inputs.explorer }} ${{ inputs.environment }}
+      - name: Install the AWS CLI
         run: sudo snap install aws-cli --classic
-      - name: Install AWS CDK CLI
+      - name: Install the AWS CDK CLI
         run: npm install -g aws-cdk@2.1146.0 --ignore-scripts
       - name: Set up uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.11.7"
           checksum: "6681d691eb7f9c00ac6a3af54252f7ab29ae72f0c8f95bdc7f9d1401c23ea868"
-      - name: Install python dependencies
+      - name: Install Python dependencies
         run: uv sync --frozen --no-group dev
-      - name: Assume AWS Role
+      - name: Sign in to AWS
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           aws-region: ${{ inputs.aws-region }}
+          # From this run's plan, not the main checked out above. Each AWS account has one role, so
+          # they match unless an environment moves accounts (see README).
           role-to-assume: ${{ inputs.role-to-assume }}
           # Names the target so CloudTrail can tell apart targets that share a role. STS allows 64 characters.
           role-session-name: ${{ github.event.repository.name }}-${{ github.run_id }}-${{ inputs.explorer }}-${{ inputs.environment }}
           role-duration-seconds: ${{ inputs.role-duration-seconds }}
-      - name: CDK deploy
+      - name: Deploy the stacks
         run: uv run cdk deploy --all --debug --concurrency 5 --require-approval never
         env:
           EXPLORER: ${{ inputs.explorer }}

@@ -1,16 +1,45 @@
-name: deploy
+name: Deploy
+
+# Manual runs read "qtl dev: app and data"; merges keep GitHub's commit title.
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+      && format('{0} {1}: {2}', inputs.explorer, inputs.environment,
+           (inputs.app && inputs.data) && 'app and data'
+             || (inputs.app && 'app' || (inputs.data && 'data' || 'nothing selected')))
+      || '' }}
 
 on:
   push:
     branches: ['main']
-  # Manual runs deploy every deployable target, e.g. to pick up new `edge` images.
+  # The Deploy form: one explorer environment, the app and/or its data release.
   workflow_dispatch:
+    inputs:
+      # Kept in step with DEPLOYABLE_TARGETS; test_deploy_plan checks they match.
+      explorer:
+        description: Explorer
+        type: choice
+        required: true
+        options: ['qtl']
+      environment:
+        description: Environment
+        type: choice
+        required: true
+        options: ['dev']
+      app:
+        description: Deploy the app and API
+        type: boolean
+        default: true
+      data:
+        description: Load the data release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   plan:
+    name: Check what to deploy
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -27,11 +56,12 @@ jobs:
           checksum: "6681d691eb7f9c00ac6a3af54252f7ab29ae72f0c8f95bdc7f9d1401c23ea868"
       - name: Install python dependencies
         run: uv sync --frozen --no-group dev
-      - name: Plan deploys
+      - name: Check what to deploy
         id: plan
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            uv run python -m tools.deploy_plan --head "$HEAD_SHA" --all
+            uv run python -m tools.deploy_plan --head "$HEAD_SHA" --ref "$REF" \
+              --target "$EXPLORER/$ENVIRONMENT" --app "$APP" --data "$DATA"
           else
             uv run python -m tools.deploy_plan --base "$BASE_SHA" --head "$HEAD_SHA"
           fi
@@ -39,8 +69,13 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
+          REF: ${{ github.ref }}
+          EXPLORER: ${{ inputs.explorer }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          APP: ${{ inputs.app }}
+          DATA: ${{ inputs.data }}
   deploy:
-    name: ${{ matrix.target }}
+    name: ${{ matrix.explorer }} ${{ matrix.environment }}
     needs: plan
     if: needs.plan.outputs.has_targets == 'true'
     strategy:
@@ -55,3 +90,5 @@ jobs:
       explorer: ${{ matrix.explorer }}
       environment: ${{ matrix.environment }}
       aws-role-arn: ${{ matrix.aws_role_arn }}
+      app: ${{ matrix.app }}
+      data: ${{ matrix.data }}
