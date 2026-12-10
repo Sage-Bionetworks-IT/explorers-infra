@@ -27,13 +27,20 @@ When naming your secret make sure that the secret does not end in a pattern that
 
 Containers get secrets through `container_secrets` on their `ServiceProps` in [app.py](../app.py).
 `app.py` is shared by every explorer, so a secret added there must exist for every explorer
-environment that deploys. Name it after the environment, e.g. `<explorer>-<env>-<name>`.
-Today the only container secret is the DocumentDB master password, which CDK creates.
+environment that deploys. Name it after the environment, e.g. `<explorer>-<env>-<name>`,
+unless every environment in the account shares it. Today there are two: the DocumentDB master
+password, which CDK creates, and the data load's Synapse token, which you create by hand, once per
+AWS account (below).
 
 ![Secrets Manager secret](./secrets-manager-secret.png)
 
 > [!NOTE]
 > Retrieving secrets requires access to the AWS Secrets Manager
+
+Before the first data load in an AWS account, create a secret named
+`explorers-synapse-auth-token` holding the Synapse personal access token the data load downloads
+with, as plain text. Every explorer environment in the account reads it by that name, because they
+all download with the same Synapse account; without it, the data load task fails to start.
 
 ## DNS
 
@@ -97,7 +104,8 @@ There are a few items that need to be manually bootstrapped before deploying the
 - Add the config file, GitHub environment and deployable target as described in
   [Adding an explorer or environment](../README.md#adding-an-explorer-or-environment).
 - Check that the `<explorer>-app`, `<explorer>-api` and `<explorer>-apex` images exist in GHCR
-  (`ghcr.io/sage-bionetworks/<explorer>-app` and so on). `app.py` derives the image names from the
+  (`ghcr.io/sage-bionetworks/<explorer>-app` and so on), and `<explorer>-data` before the first
+  data load. `app.py` derives the image names from the
   explorer name and the tag from `APP_VERSION`, so don't edit image references or `ServiceProps` in
   `app.py` for one explorer: that changes every explorer.
 

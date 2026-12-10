@@ -1,5 +1,16 @@
-# Deploy one explorer environment: run the repo's checks (audit, unit tests, synth), then deploy the app.
+# Deploy one explorer environment: run the repo's checks (audit, unit tests, synth), then deploy
+# the app and/or load the data release, as asked.
 name: deploy-target
+
+# One run per explorer environment at a time, held from the checks through the data load, so
+# no other deploy or data load can start between this run's app deploy and its data load.
+# A rerun of a failed job takes the lock again.
+concurrency:
+  group: ${{ inputs.explorer }}-${{ inputs.environment }}
+  cancel-in-progress: false
+  # Keeps every waiting run. By default a new run cancels the one already waiting,
+  # so a merge deploy and a manual run could drop each other.
+  queue: max
 
 on:
   workflow_call:
@@ -13,18 +24,27 @@ on:
       aws-role-arn:
         required: true
         type: string
+      app:
+        type: boolean
+        default: true
+      data:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   test:
+    name: Checks
     uses: ./.github/workflows/test.yaml
     with:
       explorer: ${{ inputs.explorer }}
       environment: ${{ inputs.environment }}
   aws-deploy:
+    name: Deploy app
     needs: test
+    if: inputs.app
     permissions:
       contents: read
       id-token: write
@@ -33,4 +53,18 @@ jobs:
       explorer: ${{ inputs.explorer }}
       environment: ${{ inputs.environment }}
       role-to-assume: ${{ inputs.aws-role-arn }}
-  # TODO(EX-208): add the data import job here, after `aws-deploy`
+  data-load:
+    name: Load data release
+    needs: [test, aws-deploy]
+    # Runs after the app deploy, or straight after the checks when only data was asked for.
+    if: >-
+      !cancelled() && inputs.data && needs.test.result == 'success'
+      && contains(fromJSON('["success", "skipped"]'), needs.aws-deploy.result)
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/aws-data-load.yaml
+    with:
+      explorer: ${{ inputs.explorer }}
+      environment: ${{ inputs.environment }}
+      role-to-assume: ${{ inputs.aws-role-arn }}

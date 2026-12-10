@@ -9,20 +9,17 @@ The examples use the xQTL Explorer (`qtl`); for another explorer, replace `qtl` 
 > yet ([EX-169](https://sagebionetworks.jira.com/browse/EX-169)).
 <!-- TODO(EX-169): make qtl stage and prod deployable -->
 
-> [!IMPORTANT]
-> The data release process is coming soon ([EX-208](https://sagebionetworks.jira.com/browse/EX-208)).
-
 ## How releases work
 
 The app code lives in [sage-monorepo](https://github.com/Sage-Bionetworks/sage-monorepo), which
-publishes the app, API and apex images to
+publishes the app, API, apex and data images to
 [GHCR](https://github.com/orgs/Sage-Bionetworks/packages?tab=packages&q=qtl). This repo deploys
 those images to AWS Fargate. `APP_VERSION` in `config/<explorer>/<env>.yaml` picks which images
 an environment runs:
 
 | Environment | `APP_VERSION`                         | Images come from                        | Deploys when                                                                     |
 | ----------- | ------------------------------------- | --------------------------------------- | -------------------------------------------------------------------------------- |
-| dev         | `edge`                                | every merge to sage-monorepo `main`     | the [deploy workflow](https://github.com/Sage-Bionetworks-IT/explorers-infra/actions/workflows/deploy.yaml) is run manually, or a merge changes its config or CDK code |
+| dev         | `edge`                                | every merge to sage-monorepo `main`     | [Deploy](https://github.com/Sage-Bionetworks-IT/explorers-infra/actions/workflows/deploy.yaml) is run with **Deploy the app and API** ticked, or a merge changes its config or CDK code |
 | stage       | a release candidate, e.g. `4.0.0-rc3` | a `qtl/v4.0.0-rc3` tag in sage-monorepo | the config change is merged to `main` in this repo (not yet: [EX-169](https://sagebionetworks.jira.com/browse/EX-169))        |
 | prod        | the version staging runs              | the same tag                            | the config change is merged to `main` in this repo (not yet: [EX-169](https://sagebionetworks.jira.com/browse/EX-169))        |
 
@@ -40,9 +37,64 @@ image's commit SHA.
 1. After a PR that affects the explorer merges to `main` in sage-monorepo, wait for the
    [ci workflow](https://github.com/Sage-Bionetworks/sage-monorepo/actions/workflows/ci.yml) to
    publish the new images to GHCR.
-2. Run the [deploy workflow](https://github.com/Sage-Bionetworks-IT/explorers-infra/actions/workflows/deploy.yaml): **Actions → deploy → Run workflow** on `main`. Wait for it to finish.
+2. Run [Deploy](https://github.com/Sage-Bionetworks-IT/explorers-infra/actions/workflows/deploy.yaml): **Actions → Deploy → Run workflow** on `main`, choose `qtl` and `dev`, and keep **Deploy the app and API** ticked. Wait for it to finish.
 3. Confirm that the [dev site](https://dev.xqtlexplorer.adknowledgeportal.org/) shows the changes
    from the last merged PR.
+
+## Data release
+
+A data release is the `dataFile` (the release manifest's Synapse ID) and `dataVersion` in the
+explorer's `data-release.json`, which is built into its data image. For example:
+
+```json
+{
+  "dataFile": "syn78309815",
+  "dataVersion": "6"
+}
+```
+
+Releasing new data means a sage-monorepo PR, then a Deploy run here. Merges don't load data, so
+a data release is its own Deploy run.
+
+1. In sage-monorepo, set `dataFile` and `dataVersion` in
+   `apps/qtl/data/src/data/data-release.json` and merge the PR. If the release adds, removes or
+   changes a collection, change `apps/qtl/data/src/data/collections.json` in the same PR.
+2. Wait for the
+   [ci workflow](https://github.com/Sage-Bionetworks/sage-monorepo/actions/workflows/ci.yml) to
+   publish the new `qtl-data:edge` image to GHCR.
+3. Run [Deploy](https://github.com/Sage-Bionetworks-IT/explorers-infra/actions/workflows/deploy.yaml)
+   on `main`, choose `qtl` and `dev`, and tick **Load the data release**. If the app changed too,
+   keep **Deploy the app and API** ticked as well: the app deploys first, then the data release
+   loads.
+4. Follow the log in the **Load data release** job. A failed data load fails the run.
+5. Confirm that `https://dev.xqtlexplorer.adknowledgeportal.org/api/v1/data-version` returns the
+   new version.
+
+To roll back, put the previous `dataFile`, `dataVersion` and any `collections.json` change back
+in a new sage-monorepo PR, then run Deploy again with **Load the data release** ticked.
+
+Stage and prod load the release in their own image tag, once they're deployable
+([EX-169](https://sagebionetworks.jira.com/browse/EX-169)).
+
+Before the first data load into an environment, make sure its AWS account has the
+`explorers-synapse-auth-token` secret; see [Secrets](./aws-setup.md#secrets).
+
+### If the data load fails
+
+- The data load puts the release into staging copies and swaps them in only after they pass their
+  checks. The log's last record, `run_completed`, says what the site serves now in
+  `live_release`: `previous` (the old release, unchanged), `new`, or `mixed` (the swap stopped
+  partway, so some collections are on each release).
+- Use **Re-run failed jobs**, or run Deploy again with **Load the data release** ticked, to repair
+  a `mixed` result or a failure such as a download error. It loads the release in the current
+  data image. If the release itself failed its checks, fix the
+  data or roll back first.
+- The log is in the run and in CloudWatch under `/qtl/dev/data-load`, kept for a year. Checking
+  CloudWatch or the ECS task needs console access to the dev account (agora dev,
+  `607346494281`).
+- "Another data load for qtl dev is still running" means an earlier data load (task family
+  `qtl-dev-data-load`) is still going. Wait for it to finish, then run it again.
+  Stopping it during its swap can leave a `mixed` release.
 
 ## Staging deployment
 
