@@ -54,7 +54,7 @@ jobs:
       - name: Install Python dependencies
         run: uv sync --frozen --no-group dev
       - name: Sign in to AWS
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           aws-region: ${{ inputs.aws-region }}
           # From this run's plan, not the main checked out above. Each AWS account has one role, so
